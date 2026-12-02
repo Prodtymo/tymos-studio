@@ -53,10 +53,29 @@ Button names in the dashboard move around from time to time, so go by the idea i
 - Deleting a project deletes its files and kills its link.
 - Five wrong passwords from one place locks login for 15 minutes.
 - Neither page is listed by Google (`noindex` on both the pages and the headers).
+- The waveform is worked out in YOUR browser when you upload, so the artist's phone only draws it.
+  Versions uploaded before that existed still get a waveform: the artist's browser works it out.
+- Each version has a Download button. The artist gets a popup first: it is a review copy, and the
+  final WAV comes after everything is finished and paid. Files are named "Artist - Song (v2).mp3".
+- Admin shows one label per version: **Not played yet**, **Played** or **Downloaded** (with the time).
+  "Played" means about 10 seconds of real listening, not just opening the page. No pings for this.
+  You listening or downloading while logged in never counts.
+- The client page says (one small line) that you can see whether they played or downloaded.
+  Worth one matching sentence in the privacy policy.
+
+## Database updates
+
+When a new feature needs new database columns, the file is in `migrations/`. Open it, copy all of it,
+paste into the D1 console and press **Execute**. Do this BEFORE the matching code goes live.
+Each file is run once, in order.
+
+| File | What it is for | Status |
+| --- | --- | --- |
+| `0001_init.sql` | First setup | done |
+| `0002_peaks_and_tracking.sql` | Waveform + played / downloaded labels | run before deploying slice 1 |
 
 ## What is not built yet
 
-- Waveform view and comments pinned to a time in the song
-- Telegram ping when the artist comments
-- Flip between two versions at the same spot in the song (A/B compare)
-- "Approve this version" button
+- Notes pinned to a time in the song (or overall), "Send feedback" with revision counting, Telegram ping
+- Mix / master switch, approve buttons, project statuses, listen-only share link
+- Artist portal with all of an artist's projects

@@ -2,7 +2,7 @@ import { adminGuard } from "../../../_lib/auth.ts";
 import { adminProject } from "../../../_lib/dto.ts";
 import { fail, json, readJsonObject, trimmed } from "../../../_lib/http.ts";
 import { newId, newSlug } from "../../../_lib/ids.ts";
-import type { Env, ProjectRow, VersionRow } from "../../../_lib/types.ts";
+import { VERSION_COLUMNS, type Env, type ProjectRow, type VersionRow } from "../../../_lib/types.ts";
 
 // All projects with their full version history, newest first. Small data, one round trip.
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
@@ -10,7 +10,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (denied) return denied;
   const [projects, versions] = await Promise.all([
     env.DB.prepare("SELECT id, slug, artist, title, created_at FROM projects ORDER BY created_at DESC").all<ProjectRow>(),
-    env.DB.prepare("SELECT id, project_id, number, note, filename, r2_key, content_type, size, created_at FROM versions ORDER BY number DESC").all<VersionRow>(),
+    env.DB.prepare(`SELECT ${VERSION_COLUMNS} FROM versions ORDER BY number DESC`).all<VersionRow>(),
   ]);
   const byProject = new Map<string, VersionRow[]>();
   for (const version of versions.results) {

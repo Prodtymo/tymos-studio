@@ -1,11 +1,27 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AlertCircle, Check, Copy, ExternalLink, Loader2, Lock, LogOut, Plus, Trash2, Upload } from "lucide-react";
 import { PageHeader } from "../components/PageHeader";
+import { WaveformPlayer } from "../components/WaveformPlayer";
+import { encodePeaks, peaksFromAudio } from "../lib/peaks";
 import { cn } from "../lib/utils";
 
 // Private admin tool for Tymo only. English on purpose: no i18n needed.
 
-type Version = { id: string; number: number; note: string; filename: string; size: number; createdAt: string };
+type Version = {
+  id: string;
+  number: number;
+  note: string;
+  filename: string;
+  format: string;
+  size: number;
+  createdAt: string;
+  peaks: string | null;
+  firstPlayedAt: string | null;
+  lastPlayedAt: string | null;
+  firstDownloadedAt: string | null;
+  downloadCount: number;
+};
+const PLAYER_LABELS = { play: "Play", pause: "Pause", seek: "Position in the song" };
 type Project = { id: string; slug: string; artist: string; title: string; createdAt: string; versions: Version[] };
 type ApiResult<T> = { ok: boolean; status: number; error?: string } & Partial<T>;
 
@@ -38,10 +54,10 @@ async function api<T = object>(path: string, init: RequestInit & { json?: unknow
 }
 
 // fetch() can't report upload progress, XHR can. The raw file is the request body.
-function uploadVersion(projectId: string, file: File, note: string, onProgress: (fraction: number) => void): Promise<ApiResult<{ version: Version }>> {
+function uploadVersion(projectId: string, file: File, note: string, peaks: string | null, onProgress: (fraction: number) => void): Promise<ApiResult<{ version: Version }>> {
   return new Promise((resolve) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `/api/admin/projects/${projectId}/versions?filename=${encodeURIComponent(file.name)}&note=${encodeURIComponent(note)}`);
+    xhr.open("POST", `/api/admin/projects/${projectId}/versions?filename=${encodeURIComponent(file.name)}&note=${encodeURIComponent(note)}${peaks ? `&peaks=${peaks}` : ""}`);
     xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
@@ -65,6 +81,25 @@ const primaryButton =
   "inline-flex items-center justify-center gap-2 rounded-full bg-accent-2 px-5 py-2.5 text-[14px] font-semibold text-white transition-transform duration-200 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50";
 const ghostButton =
   "inline-flex items-center justify-center gap-2 rounded-full border border-border px-4 py-2 text-[13px] font-medium text-ink transition-colors duration-200 hover:border-accent/40 hover:text-accent-soft disabled:opacity-50";
+
+// Simple, admin-only label: has the artist listened to / downloaded this version? No pings.
+function StatusChip({ version, prefix }: { version: Version; prefix?: string }) {
+  let tone = "border-border text-ink-faint";
+  let text = "Not played yet";
+  if (version.firstDownloadedAt) {
+    tone = "border-emerald-400/30 bg-emerald-400/10 text-emerald-300";
+    text = `Downloaded · ${formatDate(version.firstDownloadedAt)}${version.downloadCount > 1 ? ` · ${version.downloadCount}×` : ""}`;
+  } else if (version.firstPlayedAt) {
+    tone = "border-accent/30 bg-accent/10 text-accent-soft";
+    text = `Played · ${formatDate(version.firstPlayedAt)}`;
+  }
+  return (
+    <span className={cn("inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold", tone)}>
+      {prefix ? `${prefix} · ` : ""}
+      {text}
+    </span>
+  );
+}
 
 function ErrorBox({ message }: { message: string }) {
   return (
@@ -154,6 +189,7 @@ function UploadForm({ project, onUploaded, onUnauthorized }: { project: Project;
   const [file, setFile] = useState<File | null>(null);
   const [note, setNote] = useState("");
   const [progress, setProgress] = useState<number | null>(null);
+  const [analysing, setAnalysing] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -164,7 +200,17 @@ function UploadForm({ project, onUploaded, onUnauthorized }: { project: Project;
     if (!file) return;
     setError("");
     setProgress(0);
-    const res = await uploadVersion(project.id, file, note.trim(), setProgress);
+    // Work out the waveform bars here, so the artist's phone only has to draw them. If this browser
+    // can't decode the file, upload anyway: the page falls back to working the bars out itself.
+    setAnalysing(true);
+    let peaks: string | null = null;
+    try {
+      peaks = encodePeaks(await peaksFromAudio(await file.arrayBuffer()));
+    } catch {
+      peaks = null;
+    }
+    setAnalysing(false);
+    const res = await uploadVersion(project.id, file, note.trim(), peaks, setProgress);
     setProgress(null);
     if (res.status === 401) return onUnauthorized();
     if (res.ok && res.version) {
@@ -204,7 +250,7 @@ function UploadForm({ project, onUploaded, onUnauthorized }: { project: Project;
       )}
       <button type="submit" disabled={!file || uploading} className={primaryButton}>
         {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-        {uploading ? `Uploading ${Math.round(progress * 100)}%` : `Upload as v${nextNumber}`}
+        {analysing ? "Analysing waveform…" : uploading ? `Uploading ${Math.round(progress * 100)}%` : `Upload as v${nextNumber}`}
       </button>
     </form>
   );
@@ -240,6 +286,7 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
         <div>
           <h3 className="text-lg font-semibold">{project.artist} <span className="text-ink-dim">·</span> {project.title}</h3>
           <p className="mt-1 text-[12px] text-ink-faint">Created {formatDate(project.createdAt)} · {project.versions.length} {project.versions.length === 1 ? "version" : "versions"}</p>
+          {project.versions[0] && <p className="mt-2"><StatusChip version={project.versions[0]} prefix={`v${project.versions[0].number}`} /></p>}
         </div>
         <button type="button" onClick={() => remove(`/api/admin/projects/${project.id}`, `Delete "${project.artist} – ${project.title}" and ALL its versions? The client link stops working. This can't be undone.`, () => onChange(null))} className="text-ink-faint transition-colors hover:text-red-400" aria-label="Delete project">
           <Trash2 className="h-4 w-4" />
@@ -271,6 +318,7 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
                   <span className="font-semibold">v{v.number}</span>
                   {index === 0 && <span className="rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-accent-soft">Latest</span>}
                   <span className="text-[12px] text-ink-faint">{formatDate(v.createdAt)} · {formatSize(v.size)}</span>
+                  <StatusChip version={v} />
                 </div>
                 <button type="button" onClick={() => remove(`/api/admin/versions/${v.id}`, `Delete v${v.number}? Its file is removed for good.`, () => onChange({ ...project, versions: project.versions.filter((x) => x.id !== v.id) }))} className="text-ink-faint transition-colors hover:text-red-400" aria-label={`Delete version ${v.number}`}>
                   <Trash2 className="h-4 w-4" />
@@ -278,7 +326,9 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
               </div>
               {v.note && <p className="mt-2 text-[14px] leading-relaxed text-ink-dim">{v.note}</p>}
               <p className="mt-1 truncate text-[12px] text-ink-faint">{v.filename}</p>
-              <audio controls preload="none" src={`/api/review/${project.slug}/audio/${v.number}`} className="mt-3 w-full" />
+              <div className="mt-4">
+                <WaveformPlayer src={`/api/review/${project.slug}/audio/${v.number}`} peaks={v.peaks} size={v.size} labels={PLAYER_LABELS} />
+              </div>
             </li>
           ))}
         </ol>
@@ -322,8 +372,8 @@ export function Admin() {
 
   return (
     <div className="min-h-screen bg-bg text-ink">
-      <PageHeader />
-      <main id="main-content" tabIndex={-1} className="mx-auto max-w-3xl px-5 pb-24 pt-32 sm:px-8">
+      <PageHeader width="5xl" />
+      <main id="main-content" tabIndex={-1} className="mx-auto max-w-5xl px-5 pb-24 pt-32 sm:px-8 lg:px-12">
         <div className="flex items-center justify-between gap-4">
           <div>
             <span className="inline-block rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-accent-soft">Private</span>

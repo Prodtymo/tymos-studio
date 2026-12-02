@@ -19,6 +19,22 @@ export function cleanFilename(name: string): string {
   return name.replace(/[\u0000-\u001f\u007f/\\]/g, "").trim().slice(0, 200);
 }
 
+// "Maty Drion - Nech To Tak (v2).mp3": what the artist sees in their Downloads folder.
+// Built from project data, never from the uploaded filename (that stays private).
+export function downloadFilename(artist: string, title: string, number: number, ext: string): string {
+  // eslint-disable-next-line no-control-regex
+  const base = `${artist} - ${title} (v${number})`.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim().slice(0, 150);
+  return `${base || "mix"}.${ext}`;
+}
+
+// Header value for a forced download: ASCII fallback plus the real UTF-8 name (RFC 5987), so
+// Slovak diacritics survive in modern browsers and nothing breaks in old ones.
+export function contentDisposition(filename: string): string {
+  const ascii = filename.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+  const encoded = encodeURIComponent(filename).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
 export type ByteRange = { offset: number; length: number };
 
 // Single-range support only (what <audio> seeking needs). Anything else is ignored -> full response.

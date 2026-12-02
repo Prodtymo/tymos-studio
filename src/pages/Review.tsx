@@ -1,17 +1,47 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { Loader2 } from "lucide-react";
+import { Download, Loader2 } from "lucide-react";
 import { useT, type Lang } from "../lib/i18n";
 import { PageHeader } from "../components/PageHeader";
+import { WaveformPlayer } from "../components/WaveformPlayer";
 
 // Client-facing review page (private link, no login).
-// Step 1: latest version on top + history below, plain players.
-// Step 2 (next): waveform with timestamped comments.
+// Slice 1: wide layout, waveform player, download with a heads-up popup.
+// Next slices: notes pinned to the song, Send feedback, approvals.
 
-type Version = { number: number; note: string; size: number; createdAt: string; audioUrl: string };
+type Version = {
+  number: number;
+  note: string;
+  size: number;
+  createdAt: string;
+  format: string;
+  peaks: string | null;
+  audioUrl: string;
+  downloadUrl: string;
+};
 type Review = { project: { artist: string; title: string }; versions: Version[] };
 
-const content: Record<Lang, { kicker: string; current: string; history: string; noVersions: string; notFoundTitle: string; notFoundBody: string; error: string; noNote: string }> = {
+type Content = {
+  kicker: string;
+  current: string;
+  history: string;
+  noVersions: string;
+  notFoundTitle: string;
+  notFoundBody: string;
+  error: string;
+  noNote: string;
+  play: string;
+  pause: string;
+  seek: string;
+  download: string;
+  dlTitle: string;
+  dlBody: (format: string) => string;
+  dlConfirm: string;
+  dlCancel: string;
+  tracking: string;
+};
+
+const content: Record<Lang, Content> = {
   sk: {
     kicker: "Kontrola mixu",
     current: "Aktuálna verzia",
@@ -21,6 +51,15 @@ const content: Record<Lang, { kicker: string; current: string; history: string; 
     notFoundBody: "Skontroluj, či si skopíroval celý odkaz, alebo sa ozvi Tymovi.",
     error: "Nepodarilo sa načítať. Skús obnoviť stránku.",
     noNote: "Bez poznámky",
+    play: "Prehrať",
+    pause: "Pozastaviť",
+    seek: "Pozícia v skladbe",
+    download: "Stiahnuť",
+    dlTitle: "Stiahnuť kontrolnú kópiu",
+    dlBody: (format) => `Toto je kontrolná kópia na počúvanie (${format.toUpperCase()}). Finálny WAV v plnej kvalite ti pošlem, keď bude všetko hotové a zaplatené.`,
+    dlConfirm: "Stiahnuť",
+    dlCancel: "Zrušiť",
+    tracking: "Tymo vidí, či si jednotlivé verzie prehral alebo stiahol.",
   },
   en: {
     kicker: "Mix review",
@@ -31,8 +70,70 @@ const content: Record<Lang, { kicker: string; current: string; history: string; 
     notFoundBody: "Check that you copied the whole link, or get in touch with Tymo.",
     error: "Couldn't load this page. Try refreshing.",
     noNote: "No note",
+    play: "Play",
+    pause: "Pause",
+    seek: "Position in the song",
+    download: "Download",
+    dlTitle: "Download review copy",
+    dlBody: (format) => `This is a review copy (${format.toUpperCase()}) for listening. I'll send you the final full-quality WAV once everything is finished and paid.`,
+    dlConfirm: "Download",
+    dlCancel: "Cancel",
+    tracking: "Tymo can see whether you've played or downloaded each version.",
   },
 };
+
+// Native <dialog>: the browser handles focus trapping, Escape and the backdrop for us.
+function DownloadDialog({ version, c, onClose }: { version: Version; c: Content; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+
+  function confirm() {
+    // The server answers with "attachment", so the browser saves the file and stays on this page.
+    const link = document.createElement("a");
+    link.href = version.downloadUrl;
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    ref.current?.close();
+  }
+
+  return (
+    <dialog
+      ref={ref}
+      onClose={onClose}
+      onClick={(event) => event.target === event.currentTarget && ref.current?.close()}
+      aria-labelledby="download-title"
+      className="m-auto w-[min(92vw,28rem)] rounded-2xl border border-border-strong bg-surface p-0 text-ink backdrop:bg-black/70 backdrop:backdrop-blur-sm"
+    >
+      <div className="p-6 sm:p-7">
+        <h2 id="download-title" className="text-lg font-semibold">{c.dlTitle}</h2>
+        <p className="mt-3 text-[15px] leading-relaxed text-ink-dim">{c.dlBody(version.format)}</p>
+        <div className="mt-6 flex flex-wrap justify-end gap-3">
+          <button
+            type="button"
+            onClick={() => ref.current?.close()}
+            className="rounded-full border border-border px-5 py-2.5 text-[14px] font-medium text-ink transition-colors duration-200 hover:border-accent/40 hover:text-accent-soft"
+          >
+            {c.dlCancel}
+          </button>
+          <button
+            type="button"
+            onClick={confirm}
+            autoFocus
+            className="inline-flex items-center gap-2 rounded-full bg-accent-2 px-5 py-2.5 text-[14px] font-semibold text-white transition-transform duration-200 active:scale-[0.97]"
+          >
+            <Download className="h-4 w-4" /> {c.dlConfirm}
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
 
 export function Review() {
   const { slug = "" } = useParams();
@@ -40,6 +141,7 @@ export function Review() {
   const c = content[lang];
   const [state, setState] = useState<"loading" | "ready" | "missing" | "error">("loading");
   const [review, setReview] = useState<Review | null>(null);
+  const [pending, setPending] = useState<Version | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -60,12 +162,33 @@ export function Review() {
   const date = (iso: string) =>
     new Date(iso).toLocaleString(lang === "sk" ? "sk-SK" : "en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
+  // Tells Tymo's admin page "played" once a version has had a few seconds of real playback.
+  const reportListened = (version: number) => () => {
+    fetch(`/api/review/${encodeURIComponent(slug)}/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ version, kind: "play" }),
+      keepalive: true,
+    }).catch(() => {});
+  };
+
+  const labels = { play: c.play, pause: c.pause, seek: c.seek };
+  const downloadButton = (version: Version) => (
+    <button
+      type="button"
+      onClick={() => setPending(version)}
+      className="inline-flex shrink-0 items-center gap-2 rounded-full border border-border-strong px-4 py-2 text-[13px] font-medium text-ink transition-colors duration-200 hover:border-accent/50 hover:text-accent-soft"
+    >
+      <Download className="h-4 w-4" /> {c.download}
+    </button>
+  );
+
   const [latest, ...older] = review?.versions ?? [];
 
   return (
     <div className="min-h-screen bg-bg text-ink">
-      <PageHeader />
-      <main id="main-content" tabIndex={-1} className="mx-auto max-w-3xl px-5 pb-24 pt-32 sm:px-8">
+      <PageHeader width="6xl" />
+      <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-6xl px-5 pb-24 pt-32 sm:px-8 lg:px-12">
         {state === "loading" && <Loader2 className="h-6 w-6 animate-spin text-ink-dim" aria-label="Loading" />}
         {state === "error" && <p role="alert" className="text-ink-dim">{c.error}</p>}
         {state === "missing" && (
@@ -77,41 +200,56 @@ export function Review() {
         {state === "ready" && review && (
           <>
             <span className="inline-block rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-accent-soft">{c.kicker}</span>
-            <h1 className="font-display mt-6 text-4xl font-bold tracking-tight sm:text-5xl">{review.project.title}</h1>
-            <p className="mt-2 text-lg text-ink-dim">{review.project.artist}</p>
+            <h1 className="font-display mt-6 text-4xl font-bold tracking-tight sm:text-5xl lg:text-6xl">{review.project.title}</h1>
+            <p className="mt-2 text-lg text-ink-dim sm:text-xl">{review.project.artist}</p>
 
             {!latest && <p className="mt-10 text-ink-dim">{c.noVersions}</p>}
 
             {latest && (
-              <section className="mt-10 rounded-2xl border border-accent/30 bg-accent/10 p-6" aria-labelledby="current-heading">
-                <h2 id="current-heading" className="text-[12px] font-semibold uppercase tracking-[0.14em] text-accent-soft">{c.current}</h2>
-                <p className="mt-3 text-2xl font-semibold">v{latest.number}</p>
-                <p className="mt-1 text-[12px] text-ink-dim">{date(latest.createdAt)}</p>
-                {latest.note && <p className="mt-3 text-[15px] leading-relaxed text-ink-dim">{latest.note}</p>}
-                <audio controls preload="metadata" src={latest.audioUrl} className="mt-5 w-full" />
+              <section className="mt-10 rounded-3xl border border-accent/30 bg-accent/10 p-6 sm:p-10" aria-labelledby="current-heading">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <h2 id="current-heading" className="text-[12px] font-semibold uppercase tracking-[0.14em] text-accent-soft">{c.current}</h2>
+                    <p className="mt-3 text-3xl font-semibold sm:text-4xl">v{latest.number}</p>
+                    <p className="mt-1 text-[13px] text-ink-dim">{date(latest.createdAt)}</p>
+                  </div>
+                  {downloadButton(latest)}
+                </div>
+                {latest.note && <p className="mt-4 max-w-3xl text-base leading-relaxed text-ink-dim sm:text-lg">{latest.note}</p>}
+                <div className="mt-8">
+                  <WaveformPlayer large src={latest.audioUrl} peaks={latest.peaks} size={latest.size} labels={labels} onListened={reportListened(latest.number)} />
+                </div>
               </section>
             )}
 
             {older.length > 0 && (
-              <section className="mt-12" aria-labelledby="history-heading">
-                <h2 id="history-heading" className="text-lg font-semibold">{c.history}</h2>
-                <ol className="mt-4 space-y-4">
+              <section className="mt-14" aria-labelledby="history-heading">
+                <h2 id="history-heading" className="text-xl font-semibold">{c.history}</h2>
+                <ol className="mt-5 grid gap-5 lg:grid-cols-2">
                   {older.map((v) => (
-                    <li key={v.number} className="rounded-2xl border border-border bg-surface/60 p-5">
-                      <div className="flex items-baseline gap-3">
-                        <span className="font-semibold">v{v.number}</span>
-                        <span className="text-[12px] text-ink-faint">{date(v.createdAt)}</span>
+                    <li key={v.number} className="rounded-2xl border border-border bg-surface/60 p-5 sm:p-6">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-baseline gap-3">
+                          <span className="text-lg font-semibold">v{v.number}</span>
+                          <span className="text-[12px] text-ink-faint">{date(v.createdAt)}</span>
+                        </div>
+                        {downloadButton(v)}
                       </div>
                       <p className="mt-2 text-[14px] leading-relaxed text-ink-dim">{v.note || c.noNote}</p>
-                      <audio controls preload="none" src={v.audioUrl} className="mt-3 w-full" />
+                      <div className="mt-5">
+                        <WaveformPlayer src={v.audioUrl} peaks={v.peaks} size={v.size} labels={labels} onListened={reportListened(v.number)} />
+                      </div>
                     </li>
                   ))}
                 </ol>
               </section>
             )}
+
+            <p className="mt-14 text-[12px] text-ink-faint">{c.tracking}</p>
           </>
         )}
       </main>
+      {pending && <DownloadDialog version={pending} c={c} onClose={() => setPending(null)} />}
     </div>
   );
 }

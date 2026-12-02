@@ -25,4 +25,13 @@ export interface VersionRow {
   content_type: string;
   size: number;
   created_at: string;
+  peaks: string | null; // base64url bar heights for the waveform, computed in the admin's browser at upload
+  first_played_at: string | null;
+  last_played_at: string | null;
+  first_downloaded_at: string | null;
+  download_count: number;
 }
+
+// One list so every query that builds a VersionRow stays in sync with the interface above.
+export const VERSION_COLUMNS =
+  "id, project_id, number, note, filename, r2_key, content_type, size, created_at, peaks, first_played_at, last_played_at, first_downloaded_at, download_count";

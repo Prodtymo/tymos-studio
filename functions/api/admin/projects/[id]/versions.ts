@@ -3,7 +3,8 @@ import { AUDIO_TYPES, cleanFilename, extensionOf, MAX_UPLOAD_BYTES } from "../..
 import { adminVersion } from "../../../../_lib/dto.ts";
 import { fail, json, param } from "../../../../_lib/http.ts";
 import { newId } from "../../../../_lib/ids.ts";
-import type { Env, VersionRow } from "../../../../_lib/types.ts";
+import { validPeaks } from "../../../../_lib/peaks.ts";
+import { VERSION_COLUMNS, type Env, type VersionRow } from "../../../../_lib/types.ts";
 
 const MAX_NOTE = 500;
 
@@ -20,6 +21,7 @@ export const onRequestPost: PagesFunction<Env, "id"> = async ({ request, env, pa
   const url = new URL(request.url);
   const filename = cleanFilename(url.searchParams.get("filename") ?? "");
   const note = (url.searchParams.get("note") ?? "").trim();
+  const peaks = validPeaks(url.searchParams.get("peaks")); // optional: waveform bars worked out in the admin's browser
   const contentType = AUDIO_TYPES[extensionOf(filename)];
   if (!filename || !contentType) return fail("unsupported_type", 415);
   if (note.length > MAX_NOTE) return fail("field_too_long", 400);
@@ -44,10 +46,10 @@ export const onRequestPost: PagesFunction<Env, "id"> = async ({ request, env, pa
   for (let attempt = 0; ; attempt++) {
     try {
       await env.DB.prepare(
-        `INSERT INTO versions (id, project_id, number, note, filename, r2_key, content_type, size, created_at)
-         VALUES (?1, ?2, (SELECT COALESCE(MAX(number), 0) + 1 FROM versions WHERE project_id = ?2), ?3, ?4, ?5, ?6, ?7, ?8)`,
+        `INSERT INTO versions (id, project_id, number, note, filename, r2_key, content_type, size, created_at, peaks)
+         VALUES (?1, ?2, (SELECT COALESCE(MAX(number), 0) + 1 FROM versions WHERE project_id = ?2), ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
       )
-        .bind(id, projectId, note, filename, key, contentType, size, createdAt)
+        .bind(id, projectId, note, filename, key, contentType, size, createdAt, peaks)
         .run();
       break;
     } catch (error) {
@@ -57,10 +59,6 @@ export const onRequestPost: PagesFunction<Env, "id"> = async ({ request, env, pa
     }
   }
 
-  const row = await env.DB.prepare(
-    "SELECT id, project_id, number, note, filename, r2_key, content_type, size, created_at FROM versions WHERE id = ?1",
-  )
-    .bind(id)
-    .first<VersionRow>();
+  const row = await env.DB.prepare(`SELECT ${VERSION_COLUMNS} FROM versions WHERE id = ?1`).bind(id).first<VersionRow>();
   return json({ ok: true, version: row ? adminVersion(row) : null }, 201);
 };
