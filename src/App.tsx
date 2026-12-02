@@ -10,6 +10,8 @@ import { Welcome } from "./pages/Welcome";
 import { Mixing } from "./pages/Mixing";
 import { Mastering } from "./pages/Mastering";
 import { Gear } from "./pages/Gear";
+import { Admin } from "./pages/Admin";
+import { Review } from "./pages/Review";
 
 function App() {
   return (
@@ -25,6 +27,8 @@ function App() {
             <Route path="/mixing" element={<Mixing />} />
             <Route path="/mastering" element={<Mastering />} />
             <Route path="/gear" element={<Gear />} />
+            <Route path="/admin" element={<Admin />} />
+            <Route path="/review/:slug" element={<Review />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
           <PageMeta />

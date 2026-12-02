@@ -11,7 +11,9 @@ export function PageMeta() {
   const { lang } = useT();
   useEffect(() => {
     const page = pages[pathname];
-    const title = `${page ? page[lang === "sk" ? 0 : 1] : lang === "sk" ? "Stránka sa nenašla" : "Page not found"} | Tymo's Studio`;
+    // Private tools (never indexed): the admin page and per-client review links.
+    const privateTitle = pathname === "/admin" ? "Admin" : pathname.startsWith("/review/") ? (lang === "sk" ? "Kontrola mixu" : "Mix review") : null;
+    const title = `${privateTitle ?? (page ? page[lang === "sk" ? 0 : 1] : lang === "sk" ? "Stránka sa nenašla" : "Page not found")} | Tymo's Studio`;
     const description = page?.[lang === "sk" ? 2 : 3] ?? "Tymo's Studio";
     document.title = title;
     const set = (key: string, content: string, property = false) => {
@@ -26,7 +28,7 @@ export function PageMeta() {
     set("og:locale", lang === "sk" ? "sk_SK" : "en_US", true);
     set("og:locale:alternate", lang === "sk" ? "en_US" : "sk_SK", true);
     set("twitter:title", title); set("twitter:description", description);
-    set("robots", !page || pathname === "/welcome" ? "noindex,follow" : "index,follow");
+    set("robots", privateTitle ? "noindex,nofollow" : !page || pathname === "/welcome" ? "noindex,follow" : "index,follow");
     document.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.setAttribute("href", `https://tymostudio.com${pathname}`);
   }, [pathname, lang]);
   return null;
