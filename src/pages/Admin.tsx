@@ -1,11 +1,21 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, Check, Copy, ExternalLink, Loader2, Lock, LogOut, Plus, Trash2, Upload } from "lucide-react";
+import { AlertCircle, Check, Copy, ExternalLink, Loader2, Lock, LogOut, Plus, Square, SquareCheckBig, Trash2, Upload } from "lucide-react";
 import { PageHeader } from "../components/PageHeader";
-import { WaveformPlayer } from "../components/WaveformPlayer";
+import { WaveformPlayer, type PlayerHandle } from "../components/WaveformPlayer";
+import { formatClock } from "../lib/review-types";
 import { encodePeaks, peaksFromAudio } from "../lib/peaks";
 import { cn } from "../lib/utils";
 
 // Private admin tool for Tymo only. English on purpose: no i18n needed.
+
+type AdminNote = {
+  id: string;
+  time: number | null;
+  body: string;
+  createdAt: string;
+  round: number | null;
+  resolvedAt: string | null;
+};
 
 type Version = {
   id: string;
@@ -20,9 +30,12 @@ type Version = {
   lastPlayedAt: string | null;
   firstDownloadedAt: string | null;
   downloadCount: number;
+  notes: AdminNote[];
 };
 const PLAYER_LABELS = { play: "Play", pause: "Pause", seek: "Position in the song" };
-type Project = { id: string; slug: string; artist: string; title: string; createdAt: string; versions: Version[] };
+type Round = { number: number; versionNumber: number; extra: boolean; createdAt: string };
+type Project = { id: string; slug: string; artist: string; title: string; createdAt: string; revisionsUsed: number; rounds: Round[]; versions: Version[] };
+const INCLUDED_REVISIONS = 2;
 type ApiResult<T> = { ok: boolean; status: number; error?: string } & Partial<T>;
 
 const ERRORS: Record<string, string> = {
@@ -256,10 +269,81 @@ function UploadForm({ project, onUploaded, onUnauthorized }: { project: Project;
   );
 }
 
+// The artist's sent notes for one version, grouped by revision. Ticks are for Tymo only.
+function VersionNotes({ notes, onJump, onTick }: { notes: AdminNote[]; onJump: (seconds: number) => void; onTick: (note: AdminNote, resolved: boolean) => void }) {
+  if (!notes.length) return null;
+  const rounds = [...new Set(notes.map((n) => n.round ?? 0))].sort((a, b) => a - b);
+  const open = notes.filter((n) => !n.resolvedAt).length;
+  return (
+    <div className="mt-4 rounded-xl border border-border bg-bg/40 p-4">
+      <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-ink-dim">
+        Artist notes · {open === 0 ? "all done" : `${open} to do`}
+      </p>
+      {rounds.map((round) => (
+        <div key={round} className="mt-3">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-faint">Revision {round}</p>
+          <ul className="mt-1.5 space-y-1.5">
+            {notes
+              .filter((n) => (n.round ?? 0) === round)
+              .sort((a, b) => (a.time ?? -1) - (b.time ?? -1))
+              .map((n) => (
+                <li key={n.id} className="flex items-start gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onTick(n, !n.resolvedAt)}
+                    aria-label={n.resolvedAt ? "Mark as not done" : "Mark as done"}
+                    aria-pressed={!!n.resolvedAt}
+                    className="mt-0.5 shrink-0 text-ink-dim transition-colors hover:text-ink"
+                  >
+                    {n.resolvedAt ? <SquareCheckBig className="h-5 w-5 text-emerald-300" /> : <Square className="h-5 w-5" />}
+                  </button>
+                  {n.time === null ? (
+                    <span className="mt-0.5 shrink-0 rounded-full bg-white/10 px-2.5 py-0.5 text-[12px] font-medium text-ink-dim">Overall</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onJump(n.time as number)}
+                      aria-label={`Play from ${formatClock(n.time)}`}
+                      className="mt-0.5 shrink-0 rounded-full bg-accent/15 px-2.5 py-0.5 text-[12px] font-semibold tabular-nums text-accent-soft transition-colors hover:bg-accent/25"
+                    >
+                      {formatClock(n.time)}
+                    </button>
+                  )}
+                  <p className={cn("min-w-0 flex-1 whitespace-pre-wrap break-words text-[14px] leading-relaxed", n.resolvedAt ? "text-ink-faint line-through" : "text-ink")}>{n.body}</p>
+                </li>
+              ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; onChange: (next: Project | null) => void; onUnauthorized: () => void }) {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
+  const players = useRef(new Map<string, PlayerHandle>());
+  const cardRef = useRef<HTMLElement>(null);
   const link = `${window.location.origin}/review/${project.slug}`;
+  const openNotes = project.versions.reduce((sum, v) => sum + v.notes.filter((n) => !n.resolvedAt).length, 0);
+
+  // Telegram links open /admin?project=<id>: bring that project into view.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("project") === project.id) cardRef.current?.scrollIntoView({ block: "start" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function tick(version: Version, note: AdminNote, resolved: boolean) {
+    const apply = (resolvedAt: string | null) =>
+      onChange({ ...project, versions: project.versions.map((v) => (v.id === version.id ? { ...v, notes: v.notes.map((n) => (n.id === note.id ? { ...n, resolvedAt } : n)) } : v)) });
+    apply(resolved ? new Date().toISOString() : null); // instant, rolled back below if it fails
+    const res = await api(`/api/admin/notes/${note.id}`, { method: "PATCH", json: { resolved } });
+    if (res.status === 401) return onUnauthorized();
+    if (!res.ok) {
+      apply(note.resolvedAt);
+      setError(explain(res.error));
+    }
+  }
 
   async function copy() {
     try {
@@ -281,12 +365,21 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
   }
 
   return (
-    <article className="rounded-2xl border border-border bg-surface/60 p-6">
+    <article ref={cardRef} id={`project-${project.id}`} className="scroll-mt-28 rounded-2xl border border-border bg-surface/60 p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-lg font-semibold">{project.artist} <span className="text-ink-dim">·</span> {project.title}</h3>
           <p className="mt-1 text-[12px] text-ink-faint">Created {formatDate(project.createdAt)} · {project.versions.length} {project.versions.length === 1 ? "version" : "versions"}</p>
-          {project.versions[0] && <p className="mt-2"><StatusChip version={project.versions[0]} prefix={`v${project.versions[0].number}`} /></p>}
+          <p className="mt-2 flex flex-wrap items-center gap-2">
+            {project.versions[0] && <StatusChip version={project.versions[0]} prefix={`v${project.versions[0].number}`} />}
+            {project.revisionsUsed > 0 && (
+              <span className={cn("inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold", project.revisionsUsed > INCLUDED_REVISIONS ? "border-amber-400/40 bg-amber-400/10 text-amber-300" : "border-border text-ink-dim")}>
+                Revisions {project.revisionsUsed} of {INCLUDED_REVISIONS}
+                {project.revisionsUsed > INCLUDED_REVISIONS ? ` · ${project.revisionsUsed - INCLUDED_REVISIONS} extra` : ""}
+              </span>
+            )}
+            {openNotes > 0 && <span className="inline-block rounded-full border border-accent/40 bg-accent/15 px-2.5 py-0.5 text-[11px] font-semibold text-accent-soft">{openNotes} {openNotes === 1 ? "note" : "notes"} to do</span>}
+          </p>
         </div>
         <button type="button" onClick={() => remove(`/api/admin/projects/${project.id}`, `Delete "${project.artist} – ${project.title}" and ALL its versions? The client link stops working. This can't be undone.`, () => onChange(null))} className="text-ink-faint transition-colors hover:text-red-400" aria-label="Delete project">
           <Trash2 className="h-4 w-4" />
@@ -327,8 +420,19 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
               {v.note && <p className="mt-2 text-[14px] leading-relaxed text-ink-dim">{v.note}</p>}
               <p className="mt-1 truncate text-[12px] text-ink-faint">{v.filename}</p>
               <div className="mt-4">
-                <WaveformPlayer src={`/api/review/${project.slug}/audio/${v.number}`} peaks={v.peaks} size={v.size} labels={PLAYER_LABELS} />
+                <WaveformPlayer
+                  ref={(handle) => {
+                    if (handle) players.current.set(v.id, handle);
+                    else players.current.delete(v.id);
+                  }}
+                  src={`/api/review/${project.slug}/audio/${v.number}`}
+                  peaks={v.peaks}
+                  size={v.size}
+                  labels={PLAYER_LABELS}
+                  markers={v.notes.filter((n) => n.time !== null).map((n) => n.time as number)}
+                />
               </div>
+              <VersionNotes notes={v.notes} onJump={(seconds) => players.current.get(v.id)?.seek(seconds, true)} onTick={(note, resolved) => void tick(v, note, resolved)} />
             </li>
           ))}
         </ol>

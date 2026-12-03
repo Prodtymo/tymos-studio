@@ -1,25 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { Download, Loader2 } from "lucide-react";
 import { useT, type Lang } from "../lib/i18n";
 import { PageHeader } from "../components/PageHeader";
-import { WaveformPlayer } from "../components/WaveformPlayer";
+import { WaveformPlayer, type PlayerHandle } from "../components/WaveformPlayer";
+import { Modal, modalGhostButton, modalPrimaryButton } from "../components/Modal";
+import { NotesBoard, OldNotes } from "../components/NotesBoard";
+import type { Review as ReviewData, ReviewVersion as Version } from "../lib/review-types";
 
 // Client-facing review page (private link, no login).
 // Slice 1: wide layout, waveform player, download with a heads-up popup.
-// Next slices: notes pinned to the song, Send feedback, approvals.
-
-type Version = {
-  number: number;
-  note: string;
-  size: number;
-  createdAt: string;
-  format: string;
-  peaks: string | null;
-  audioUrl: string;
-  downloadUrl: string;
-};
-type Review = { project: { artist: string; title: string }; versions: Version[] };
+// Slice 2: notes pinned to the song (or overall), Send feedback with revision counting.
+// Next: approvals, listen-only share link.
 
 type Content = {
   kicker: string;
@@ -82,15 +74,7 @@ const content: Record<Lang, Content> = {
   },
 };
 
-// Native <dialog>: the browser handles focus trapping, Escape and the backdrop for us.
 function DownloadDialog({ version, c, onClose }: { version: Version; c: Content; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const dialog = ref.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
-
   function confirm() {
     // The server answers with "attachment", so the browser saves the file and stays on this page.
     const link = document.createElement("a");
@@ -99,39 +83,19 @@ function DownloadDialog({ version, c, onClose }: { version: Version; c: Content;
     document.body.appendChild(link);
     link.click();
     link.remove();
-    ref.current?.close();
+    onClose();
   }
 
   return (
-    <dialog
-      ref={ref}
-      onClose={onClose}
-      onClick={(event) => event.target === event.currentTarget && ref.current?.close()}
-      aria-labelledby="download-title"
-      className="m-auto w-[min(92vw,28rem)] rounded-2xl border border-border-strong bg-surface p-0 text-ink backdrop:bg-black/70 backdrop:backdrop-blur-sm"
-    >
-      <div className="p-6 sm:p-7">
-        <h2 id="download-title" className="text-lg font-semibold">{c.dlTitle}</h2>
-        <p className="mt-3 text-[15px] leading-relaxed text-ink-dim">{c.dlBody(version.format)}</p>
-        <div className="mt-6 flex flex-wrap justify-end gap-3">
-          <button
-            type="button"
-            onClick={() => ref.current?.close()}
-            className="rounded-full border border-border px-5 py-2.5 text-[14px] font-medium text-ink transition-colors duration-200 hover:border-accent/40 hover:text-accent-soft"
-          >
-            {c.dlCancel}
-          </button>
-          <button
-            type="button"
-            onClick={confirm}
-            autoFocus
-            className="inline-flex items-center gap-2 rounded-full bg-accent-2 px-5 py-2.5 text-[14px] font-semibold text-white transition-transform duration-200 active:scale-[0.97]"
-          >
-            <Download className="h-4 w-4" /> {c.dlConfirm}
-          </button>
-        </div>
+    <Modal title={c.dlTitle} onClose={onClose}>
+      <p className="mt-3 text-[15px] leading-relaxed text-ink-dim">{c.dlBody(version.format)}</p>
+      <div className="mt-6 flex flex-wrap justify-end gap-3">
+        <button type="button" onClick={onClose} className={modalGhostButton}>{c.dlCancel}</button>
+        <button type="button" onClick={confirm} autoFocus className={modalPrimaryButton}>
+          <Download className="h-4 w-4" /> {c.dlConfirm}
+        </button>
       </div>
-    </dialog>
+    </Modal>
   );
 }
 
@@ -140,24 +104,26 @@ export function Review() {
   const { lang } = useT();
   const c = content[lang];
   const [state, setState] = useState<"loading" | "ready" | "missing" | "error">("loading");
-  const [review, setReview] = useState<Review | null>(null);
+  const [review, setReview] = useState<ReviewData | null>(null);
+  const [playhead, setPlayhead] = useState(0);
+  const playerRef = useRef<PlayerHandle>(null);
   const [pending, setPending] = useState<Version | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch(`/api/review/${encodeURIComponent(slug)}`)
-      .then(async (res) => {
-        if (res.status === 404) return cancelled || setState("missing");
-        if (!res.ok) throw new Error();
-        const data = (await res.json()) as Review;
-        if (!cancelled) {
-          setReview(data);
-          setState("ready");
-        }
-      })
-      .catch(() => cancelled || setState("error"));
-    return () => { cancelled = true; };
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/review/${encodeURIComponent(slug)}`, { cache: "no-store" });
+      if (res.status === 404) return setState("missing");
+      if (!res.ok) throw new Error();
+      setReview((await res.json()) as ReviewData);
+      setState("ready");
+    } catch {
+      setState((current) => (current === "ready" ? current : "error"));
+    }
   }, [slug]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   const date = (iso: string) =>
     new Date(iso).toLocaleString(lang === "sk" ? "sk-SK" : "en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -206,20 +172,45 @@ export function Review() {
             {!latest && <p className="mt-10 text-ink-dim">{c.noVersions}</p>}
 
             {latest && (
-              <section className="mt-10 rounded-3xl border border-accent/30 bg-accent/10 p-6 sm:p-10" aria-labelledby="current-heading">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div>
-                    <h2 id="current-heading" className="text-[12px] font-semibold uppercase tracking-[0.14em] text-accent-soft">{c.current}</h2>
-                    <p className="mt-3 text-3xl font-semibold sm:text-4xl">v{latest.number}</p>
-                    <p className="mt-1 text-[13px] text-ink-dim">{date(latest.createdAt)}</p>
+              <div className="mt-10 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_24rem] xl:grid-cols-[minmax(0,1fr)_27rem]">
+                <section className="rounded-3xl border border-accent/30 bg-accent/10 p-6 sm:p-10" aria-labelledby="current-heading">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <h2 id="current-heading" className="text-[12px] font-semibold uppercase tracking-[0.14em] text-accent-soft">{c.current}</h2>
+                      <p className="mt-3 text-3xl font-semibold sm:text-4xl">v{latest.number}</p>
+                      <p className="mt-1 text-[13px] text-ink-dim">{date(latest.createdAt)}</p>
+                    </div>
+                    {downloadButton(latest)}
                   </div>
-                  {downloadButton(latest)}
-                </div>
-                {latest.note && <p className="mt-4 max-w-3xl text-base leading-relaxed text-ink-dim sm:text-lg">{latest.note}</p>}
-                <div className="mt-8">
-                  <WaveformPlayer large src={latest.audioUrl} peaks={latest.peaks} size={latest.size} labels={labels} onListened={reportListened(latest.number)} />
-                </div>
-              </section>
+                  {latest.note && <p className="mt-4 max-w-3xl text-base leading-relaxed text-ink-dim sm:text-lg">{latest.note}</p>}
+                  <div className="mt-8">
+                    <WaveformPlayer
+                      key={latest.number}
+                      ref={playerRef}
+                      large
+                      src={latest.audioUrl}
+                      peaks={latest.peaks}
+                      size={latest.size}
+                      labels={labels}
+                      markers={latest.notes.filter((n) => n.time !== null).map((n) => n.time as number)}
+                      onTick={(tick) => setPlayhead(tick.time)}
+                      onListened={reportListened(latest.number)}
+                    />
+                  </div>
+                </section>
+                <section className="rounded-3xl border border-border bg-surface/60 p-6 sm:p-7" aria-label="Notes">
+                  <NotesBoard
+                    key={latest.number}
+                    slug={slug}
+                    version={latest}
+                    revisions={review.revisions}
+                    playhead={playhead}
+                    lang={lang}
+                    onJump={(seconds) => playerRef.current?.seek(seconds, true)}
+                    onChanged={load}
+                  />
+                </section>
+              </div>
             )}
 
             {older.length > 0 && (
@@ -239,6 +230,7 @@ export function Review() {
                       <div className="mt-5">
                         <WaveformPlayer src={v.audioUrl} peaks={v.peaks} size={v.size} labels={labels} onListened={reportListened(v.number)} />
                       </div>
+                      <OldNotes notes={v.notes} lang={lang} />
                     </li>
                   ))}
                 </ol>

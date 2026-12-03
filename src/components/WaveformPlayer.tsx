@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Pause, Play } from "lucide-react";
 import { decodePeaks, peaksFromAudio } from "../lib/peaks";
 
@@ -13,6 +13,16 @@ const FALLBACK_DECODE_LIMIT = 25 * 1024 * 1024;
 
 export type PlayerLabels = { play: string; pause: string; seek: string };
 
+export type PlayerHandle = {
+  /** Jump to a time in the song, optionally starting playback. */
+  seek: (seconds: number, play?: boolean) => void;
+};
+
+export type PlayerTick = { time: number; playing: boolean };
+
+// Room above the bars for note markers.
+const MARKER_STRIP = 12;
+
 type Props = {
   src: string;
   peaks: string | null;
@@ -21,6 +31,10 @@ type Props = {
   large?: boolean;
   /** Called once, after a few seconds of real playback (not when the page merely loads). */
   onListened?: () => void;
+  /** Note times (seconds), drawn as dots above the waveform. Pass [] to reserve the space without any. */
+  markers?: number[];
+  /** Playhead position, reported while playing, on pause and on every seek. */
+  onTick?: (tick: PlayerTick) => void;
 };
 
 const formatTime = (seconds: number) => {
@@ -28,7 +42,10 @@ const formatTime = (seconds: number) => {
   return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 };
 
-export function WaveformPlayer({ src, peaks, size, labels, large = false, onListened }: Props) {
+export const WaveformPlayer = forwardRef<PlayerHandle, Props>(function WaveformPlayer(
+  { src, peaks, size, labels, large = false, onListened, markers, onTick },
+  handle,
+) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -38,20 +55,29 @@ export function WaveformPlayer({ src, peaks, size, labels, large = false, onList
   const dragging = useRef(false);
   const listened = useRef({ seconds: 0, last: 0, reported: false });
   const onListenedRef = useRef(onListened);
-  const colors = useRef({ played: "#f5f5f7", idle: "#7d7d8a" });
+  const colors = useRef({ played: "#f5f5f7", idle: "#7d7d8a", marker: "#a78bfa" });
+  const markersRef = useRef<number[] | undefined>(markers);
+  const onTickRef = useRef(onTick);
 
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
   const [fallback, setFallback] = useState<Uint8Array | null>(null);
 
-  const height = large ? 96 : 64;
+  const barsHeight = large ? 96 : 64;
+  const strip = markers ? MARKER_STRIP : 0;
+  const height = barsHeight + strip; // whole canvas
   const stored = useMemo(() => decodePeaks(peaks), [peaks]);
   const bars = stored ?? fallback;
 
   useEffect(() => {
     onListenedRef.current = onListened;
+    onTickRef.current = onTick;
   });
+
+  const tick = useCallback((audio: HTMLAudioElement) => {
+    onTickRef.current?.({ time: audio.currentTime, playing: !audio.paused });
+  }, []);
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -87,17 +113,30 @@ export function WaveformPlayer({ src, peaks, size, labels, large = false, onList
         for (let k = from; k < to && k < data.length; k++) if (data[k] > value) value = data[k];
       }
       // A power below 1 lifts quiet sections so intros and breakdowns stay visible.
-      const barHeight = Math.max(3, Math.pow(value / 255, 0.7) * (height - 6));
+      const barHeight = Math.max(3, Math.pow(value / 255, 0.7) * (barsHeight - 6));
       context.fillStyle = i + 0.5 <= playedBars ? colors.current.played : colors.current.idle;
       const x = offset + i * pitch;
-      const y = (height - barHeight) / 2;
+      const y = strip + (barsHeight - barHeight) / 2;
       if (context.roundRect) {
         context.beginPath();
         context.roundRect(x, y, barWidth, barHeight, barWidth / 2);
         context.fill();
       } else context.fillRect(x, y, barWidth, barHeight);
     }
-  }, [height]);
+
+    // Note markers: a dot above the spot each note points at.
+    const marks = markersRef.current;
+    if (marks?.length && length) {
+      context.fillStyle = colors.current.marker;
+      const span = count * pitch - gap;
+      for (const t of marks) {
+        const x = offset + Math.min(1, Math.max(0, t / length)) * span;
+        context.beginPath();
+        context.arc(x, 4.5, 3.5, 0, Math.PI * 2);
+        context.fill();
+      }
+    }
+  }, [height, barsHeight, strip]);
 
   // Site colours, read once so the canvas follows the design tokens.
   useEffect(() => {
@@ -105,6 +144,7 @@ export function WaveformPlayer({ src, peaks, size, labels, large = false, onList
     colors.current = {
       played: styles.getPropertyValue("--color-ink").trim() || "#f5f5f7",
       idle: styles.getPropertyValue("--color-ink-faint").trim() || "#7d7d8a",
+      marker: styles.getPropertyValue("--color-accent-soft").trim() || "#a78bfa",
     };
     draw();
   }, [draw]);
@@ -113,6 +153,13 @@ export function WaveformPlayer({ src, peaks, size, labels, large = false, onList
     barsRef.current = bars;
     draw();
   }, [bars, draw]);
+
+  const markersKey = markers ? markers.join(",") : "";
+  useEffect(() => {
+    markersRef.current = markers;
+    draw();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [markersKey, draw]);
 
   // Keep the canvas sharp and full width whenever its box changes size.
   useEffect(() => {
@@ -164,9 +211,11 @@ export function WaveformPlayer({ src, peaks, size, labels, large = false, onList
       setPlaying(false);
       setCurrent(audio.currentTime);
       draw();
+      tick(audio);
     };
     const onTime = () => {
       setCurrent(audio.currentTime);
+      tick(audio);
       // Count only real playback: skips (big jumps) and pauses add nothing.
       const state = listened.current;
       const delta = audio.currentTime - state.last;
@@ -186,6 +235,7 @@ export function WaveformPlayer({ src, peaks, size, labels, large = false, onList
       listened.current.last = audio.currentTime;
       setCurrent(audio.currentTime);
       draw();
+      tick(audio);
     };
     audio.addEventListener("play", onPlay);
     audio.addEventListener("pause", onStop);
@@ -206,7 +256,21 @@ export function WaveformPlayer({ src, peaks, size, labels, large = false, onList
       if (activeAudio === audio) activeAudio = null;
       audio.pause();
     };
-  }, [draw]);
+  }, [draw, tick]);
+
+  useImperativeHandle(
+    handle,
+    () => ({
+      seek(seconds, play = false) {
+        const audio = audioRef.current;
+        if (!audio) return;
+        const ready = Number.isFinite(audio.duration) && audio.duration > 0;
+        audio.currentTime = ready ? Math.min(audio.duration, Math.max(0, seconds)) : Math.max(0, seconds);
+        if (play) void audio.play().catch(() => {});
+      },
+    }),
+    [],
+  );
 
   const toggle = () => {
     const audio = audioRef.current;
@@ -226,6 +290,7 @@ export function WaveformPlayer({ src, peaks, size, labels, large = false, onList
     audio.currentTime = Math.min(1, Math.max(0, fraction)) * audio.duration;
     setCurrent(audio.currentTime);
     draw();
+    tick(audio);
   };
 
   const fractionAt = (event: PointerEvent<HTMLDivElement>) => {
@@ -288,4 +353,4 @@ export function WaveformPlayer({ src, peaks, size, labels, large = false, onList
       <audio ref={audioRef} src={src} preload="metadata" />
     </div>
   );
-}
+});

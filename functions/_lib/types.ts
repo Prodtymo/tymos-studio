@@ -5,6 +5,7 @@ export interface Env {
   ADMIN_PASSWORD?: string; // secret, at least 12 characters
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;
+  TELEGRAM_API_BASE?: string; // tests only: points at a fake Telegram server
 }
 
 export interface ProjectRow {

@@ -63,6 +63,17 @@ Button names in the dashboard move around from time to time, so go by the idea i
 - The client page says (one small line) that you can see whether they played or downloaded.
   Worth one matching sentence in the privacy policy.
 
+- **Notes (slice 2).** On the latest version the artist adds notes either "At 1:23" (the chip follows the
+  playhead and locks the moment they start typing) or "Overall". Notes are drafts, visible only to them,
+  until they press **Send feedback**. Sending turns all drafts into one numbered revision, locks them,
+  and pings you once on Telegram with a link to `/admin?project=<id>`.
+- **Revisions.** 2 are included for mixing. The count survives deleting versions. After 2, the artist gets
+  a popup (extra revisions are not included in the price) and can still "Send anyway"; the ping says EXTRA.
+  The wording of the popups lives in `src/components/NotesBoard.tsx` if you want to change it.
+- **Ticks.** In admin, each version lists the artist's sent notes. Tick them off as you fix them. The
+  artist never sees the ticks. Clicking a note's time plays that version from there.
+- Notes on older versions stay readable (and unsent drafts are labelled "not sent").
+
 ## Database updates
 
 When a new feature needs new database columns, the file is in `migrations/`. Open it, copy all of it,
@@ -72,10 +83,10 @@ Each file is run once, in order.
 | File | What it is for | Status |
 | --- | --- | --- |
 | `0001_init.sql` | First setup | done |
-| `0002_peaks_and_tracking.sql` | Waveform + played / downloaded labels | run before deploying slice 1 |
+| `0002_peaks_and_tracking.sql` | Waveform + played / downloaded labels | done (slice 1 is live) |
+| `0003_notes_and_feedback.sql` | Notes, feedback rounds, revision counting, ticks | run before deploying slice 2 |
 
 ## What is not built yet
 
-- Notes pinned to a time in the song (or overall), "Send feedback" with revision counting, Telegram ping
 - Mix / master switch, approve buttons, project statuses, listen-only share link
 - Artist portal with all of an artist's projects
