@@ -1,7 +1,9 @@
 import { colorMap, noteMarkers } from "../lib/note-colors";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, Check, Copy, ExternalLink, Loader2, Lock, LogOut, Plus, Square, SquareCheckBig, Trash2, Upload } from "lucide-react";
+import { AlertCircle, ArrowLeft, ArrowRight, Check, Copy, ExternalLink, Loader2, Lock, LogOut, Pencil, Plus, RotateCcw, Square, SquareCheckBig, Trash2, Upload, Users } from "lucide-react";
+import { Modal } from "../components/Modal";
 import { PageHeader } from "../components/PageHeader";
+import { ProjectStatusChip } from "../components/ReviewActions";
 import { WaveformPlayer, type PlayerHandle } from "../components/WaveformPlayer";
 import { formatClock } from "../lib/review-types";
 import { encodePeaks, peaksFromAudio } from "../lib/peaks";
@@ -41,10 +43,13 @@ type Version = {
 };
 const PLAYER_LABELS = { play: "Play", pause: "Pause", seek: "Position in the song" };
 type Round = { stage: Stage; number: number; versionNumber: number; extra: boolean; createdAt: string };
+type Artist = { id: string; name: string; portalUrl: string; projectCount: number; createdAt: string };
+const NEW_ARTIST = "__new";
 type Project = {
   id: string;
   slug: string;
   artist: string;
+  artistId: string | null;
   title: string;
   createdAt: string;
   status: Status;
@@ -67,7 +72,11 @@ const ERRORS: Record<string, string> = {
   unsupported_type: "Use an MP3, WAV, M4A or FLAC file.",
   file_too_large: "That file is over 90 MB. Export an MP3 for review instead.",
   field_too_long: "That text is too long.",
-  missing_fields: "Fill in both fields.",
+  missing_fields: "Fill in every field.",
+  artist_exists: "You already have an artist with that name.",
+  artist_has_projects: "That artist still has projects. Move them to another artist first.",
+  artist_not_found: "That artist no longer exists. Refresh the page.",
+  not_found: "That no longer exists. Refresh the page.",
   network: "Network problem. Check your connection and try again.",
 };
 const explain = (code?: string) => (code && ERRORS[code]) || "Something went wrong. Try again.";
@@ -178,8 +187,38 @@ function Login({ configured, onSuccess }: { configured: boolean; onSuccess: () =
   );
 }
 
-function NewProject({ onCreated, onUnauthorized }: { onCreated: (project: Project) => void; onUnauthorized: () => void }) {
-  const [artist, setArtist] = useState("");
+// Pick one of the known artists (so names never get retyped with typos) or add a new one.
+function ArtistPicker({ id, artists, choice, newName, onChoice, onName }: { id: string; artists: Artist[]; choice: string; newName: string; onChoice: (value: string) => void; onName: (value: string) => void }) {
+  return (
+    <div>
+      <label htmlFor={id} className={labelClass}>Artist</label>
+      <select id={id} value={choice} onChange={(e) => onChoice(e.target.value)} className={inputClass}>
+        {artists.map((a) => (
+          <option key={a.id} value={a.id}>{a.name}</option>
+        ))}
+        <option value={NEW_ARTIST}>+ New artist…</option>
+      </select>
+      {choice === NEW_ARTIST && (
+        <input aria-label="New artist name" required maxLength={120} value={newName} onChange={(e) => onName(e.target.value)} placeholder="Artist name" className={cn(inputClass, "mt-2")} />
+      )}
+    </div>
+  );
+}
+
+function DialogButtons({ busy, disabled, label, onCancel }: { busy: boolean; disabled?: boolean; label: string; onCancel: () => void }) {
+  return (
+    <div className="mt-6 flex flex-wrap justify-end gap-3">
+      <button type="button" onClick={onCancel} className={ghostButton}>Cancel</button>
+      <button type="submit" disabled={busy || disabled} className={primaryButton}>
+        {busy && <Loader2 className="h-4 w-4 animate-spin" />} {label}
+      </button>
+    </div>
+  );
+}
+
+function NewProjectDialog({ artists, onClose, onCreated, onUnauthorized }: { artists: Artist[]; onClose: () => void; onCreated: (project: Project) => void; onUnauthorized: () => void }) {
+  const [choice, setChoice] = useState(artists[0]?.id ?? NEW_ARTIST);
+  const [newName, setNewName] = useState("");
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -188,34 +227,217 @@ function NewProject({ onCreated, onUnauthorized }: { onCreated: (project: Projec
     e.preventDefault();
     setBusy(true);
     setError("");
-    const res = await api<{ project: Project }>("/api/admin/projects", { method: "POST", json: { artist, title } });
+    const json = choice === NEW_ARTIST ? { artist: newName, title } : { artistId: choice, title };
+    const res = await api<{ project: Project }>("/api/admin/projects", { method: "POST", json });
     setBusy(false);
     if (res.status === 401) return onUnauthorized();
-    if (res.ok && res.project) {
-      setArtist("");
-      setTitle("");
-      onCreated(res.project);
-    } else setError(explain(res.error));
+    if (res.ok && res.project) onCreated(res.project);
+    else setError(explain(res.error));
   }
 
   return (
-    <form onSubmit={submit} className="rounded-2xl border border-border bg-surface/60 p-6">
-      <h2 className="text-lg font-semibold">New project</h2>
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <div>
-          <label htmlFor="np-artist" className={labelClass}>Artist</label>
-          <input id="np-artist" required maxLength={120} value={artist} onChange={(e) => setArtist(e.target.value)} placeholder="Maty Drion" className={inputClass} />
-        </div>
+    <Modal title="New project" onClose={onClose}>
+      <form onSubmit={submit} className="mt-5 space-y-4">
+        <ArtistPicker id="np-artist" artists={artists} choice={choice} newName={newName} onChoice={setChoice} onName={setNewName} />
         <div>
           <label htmlFor="np-title" className={labelClass}>Song</label>
           <input id="np-title" required maxLength={160} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Nech To Tak" className={inputClass} />
         </div>
+        {error && <ErrorBox message={error} />}
+        <DialogButtons busy={busy} disabled={!title.trim() || (choice === NEW_ARTIST && !newName.trim())} label="Create project" onCancel={onClose} />
+      </form>
+    </Modal>
+  );
+}
+
+// Fix anything about a project: whose it is (e.g. a feature typed into the artist name), its title, its status.
+function EditProjectDialog({ project, artists, onClose, onSaved, onUnauthorized }: { project: Project; artists: Artist[]; onClose: () => void; onSaved: (fields: Pick<Project, "artist" | "artistId" | "title" | "status">) => void; onUnauthorized: () => void }) {
+  const [choice, setChoice] = useState(project.artistId && artists.some((a) => a.id === project.artistId) ? project.artistId : NEW_ARTIST);
+  const [newName, setNewName] = useState(choice === NEW_ARTIST ? project.artist : "");
+  const [title, setTitle] = useState(project.title);
+  const [status, setStatus] = useState<Status>(project.status);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    const json = { title, status, ...(choice === NEW_ARTIST ? { newArtist: newName } : { artistId: choice }) };
+    const res = await api<{ project: Pick<Project, "artist" | "artistId" | "title" | "status"> }>(`/api/admin/projects/${project.id}`, { method: "PATCH", json });
+    setBusy(false);
+    if (res.status === 401) return onUnauthorized();
+    if (res.ok && res.project) onSaved(res.project);
+    else setError(explain(res.error));
+  }
+
+  return (
+    <Modal title="Edit project" onClose={onClose}>
+      <form onSubmit={submit} className="mt-5 space-y-4">
+        <ArtistPicker id="ep-artist" artists={artists} choice={choice} newName={newName} onChoice={setChoice} onName={setNewName} />
+        <div>
+          <label htmlFor="ep-title" className={labelClass}>Song</label>
+          <input id="ep-title" required maxLength={160} value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} />
+        </div>
+        <div>
+          <label htmlFor="ep-status" className={labelClass}>Status</label>
+          <select id="ep-status" value={status} onChange={(e) => setStatus(e.target.value as Status)} className={inputClass}>
+            {(Object.keys(STATUS_LABELS) as Status[]).map((value) => (
+              <option key={value} value={value}>{STATUS_LABELS[value]}</option>
+            ))}
+          </select>
+        </div>
+        {error && <ErrorBox message={error} />}
+        <DialogButtons busy={busy} disabled={!title.trim() || (choice === NEW_ARTIST && !newName.trim())} label="Save changes" onCancel={onClose} />
+      </form>
+    </Modal>
+  );
+}
+
+// Fix a version: what its note says, or whether it's really a Mix or a Master (numbers re-flow on save).
+function EditVersionDialog({ version, onClose, onSaved, onUnauthorized }: { version: Version; onClose: () => void; onSaved: (note: string, numbering: { id: string; stage: Stage; stageNumber: number }[]) => void; onUnauthorized: () => void }) {
+  const [note, setNote] = useState(version.note);
+  const [stage, setStage] = useState<Stage>(version.stage);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    const res = await api<{ version: { note: string }; numbering: { id: string; stage: Stage; stageNumber: number }[] }>(`/api/admin/versions/${version.id}`, { method: "PATCH", json: { note, stage } });
+    setBusy(false);
+    if (res.status === 401) return onUnauthorized();
+    if (res.ok && res.version && res.numbering) onSaved(res.version.note, res.numbering);
+    else setError(explain(res.error));
+  }
+
+  return (
+    <Modal title={`Edit ${versionLabel(version)}`} onClose={onClose}>
+      <form onSubmit={submit} className="mt-5 space-y-4">
+        <div role="group" aria-label="Mix or master" className="flex gap-2">
+          {(["mix", "master"] as const).map((option) => (
+            <button
+              key={option}
+              type="button"
+              onClick={() => setStage(option)}
+              aria-pressed={stage === option}
+              className={cn("rounded-full border px-4 py-1.5 text-[13px] font-semibold transition-colors", stage === option ? "border-accent/50 bg-accent/15 text-accent-soft" : "border-border text-ink-dim hover:text-ink")}
+            >
+              {option === "mix" ? "Mix" : "Master"}
+            </button>
+          ))}
+        </div>
+        {stage !== version.stage && <p className="text-[12px] text-ink-dim">Mix and Master numbers re-flow from 1 in upload order, so the labels stay gapless.</p>}
+        <div>
+          <label htmlFor="ev-note" className={labelClass}>What changed? (optional)</label>
+          <textarea id="ev-note" rows={3} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} className={inputClass} />
+        </div>
+        {error && <ErrorBox message={error} />}
+        <DialogButtons busy={busy} label="Save changes" onCancel={onClose} />
+      </form>
+    </Modal>
+  );
+}
+
+function ArtistRow({ artist, onChanged, onUnauthorized }: { artist: Artist; onChanged: () => Promise<void>; onUnauthorized: () => void }) {
+  const [name, setName] = useState(artist.name);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState("");
+  const link = `${window.location.origin}${artist.portalUrl}`;
+
+  async function act(request: () => Promise<ApiResult<object>>) {
+    setBusy(true);
+    setError("");
+    const res = await request();
+    if (res.status === 401) return onUnauthorized();
+    if (res.ok) await onChanged();
+    else setError(explain(res.error));
+    setBusy(false);
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link);
+    } catch {
+      window.prompt("Copy this link:", link);
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+
+  return (
+    <li className="rounded-xl border border-border p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <input aria-label={`Name of ${artist.name}`} value={name} maxLength={120} onChange={(e) => setName(e.target.value)} className={cn(inputClass, "min-w-0 flex-1 py-2")} />
+        <button type="button" disabled={busy || !name.trim() || name.trim() === artist.name} onClick={() => void act(() => api(`/api/admin/artists/${artist.id}`, { method: "PATCH", json: { name } }))} className={ghostButton}>Save name</button>
       </div>
-      {error && <div className="mt-4"><ErrorBox message={error} /></div>}
-      <button type="submit" disabled={busy || !artist.trim() || !title.trim()} className={cn(primaryButton, "mt-5")}>
-        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} Create project
-      </button>
-    </form>
+      <p className="mt-2 text-[12px] text-ink-faint">{artist.projectCount} {artist.projectCount === 1 ? "project" : "projects"}</p>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => void copy()} className={ghostButton}>
+          {copied ? <Check className="h-4 w-4 text-accent-soft" /> : <Copy className="h-4 w-4" />} {copied ? "Copied" : "Copy artist page link"}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => window.confirm(`Reset ${artist.name}'s page link? The old link stops working and you'll need to send the new one.`) && void act(() => api(`/api/admin/artists/${artist.id}`, { method: "PATCH", json: { resetCode: true } }))}
+          className={ghostButton}
+        >
+          <RotateCcw className="h-4 w-4" /> Reset link
+        </button>
+        <button
+          type="button"
+          disabled={busy || artist.projectCount > 0}
+          title={artist.projectCount > 0 ? "Move or delete their projects first" : undefined}
+          onClick={() => window.confirm(`Delete ${artist.name}?`) && void act(() => api(`/api/admin/artists/${artist.id}`, { method: "DELETE" }))}
+          className={cn(ghostButton, "hover:border-red-400/50 hover:text-red-300")}
+          aria-label={`Delete ${artist.name}`}
+        >
+          <Trash2 className="h-4 w-4" /> Delete
+        </button>
+      </div>
+      {error && <div className="mt-3"><ErrorBox message={error} /></div>}
+    </li>
+  );
+}
+
+function ArtistsDialog({ artists, onClose, onChanged, onUnauthorized }: { artists: Artist[]; onClose: () => void; onChanged: () => Promise<void>; onUnauthorized: () => void }) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function add(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    const res = await api("/api/admin/artists", { method: "POST", json: { name } });
+    if (res.status === 401) return onUnauthorized();
+    if (res.ok) {
+      setName("");
+      await onChanged();
+    } else setError(explain(res.error));
+    setBusy(false);
+  }
+
+  return (
+    <Modal title="Artists" onClose={onClose} wide>
+      <p className="mt-2 text-[13px] leading-relaxed text-ink-dim">Each artist has their own page link that lists all their songs with a status. Send it to them once.</p>
+      <form onSubmit={add} className="mt-5 flex flex-wrap items-center gap-2">
+        <input aria-label="New artist" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} placeholder="Add an artist" className={cn(inputClass, "min-w-0 flex-1 py-2")} />
+        <button type="submit" disabled={busy || !name.trim()} className={primaryButton}><Plus className="h-4 w-4" /> Add artist</button>
+      </form>
+      {error && <div className="mt-3"><ErrorBox message={error} /></div>}
+      <ul className="mt-5 max-h-[55vh] space-y-3 overflow-y-auto pr-1">
+        {artists.map((artist) => (
+          <ArtistRow key={`${artist.id}:${artist.name}:${artist.portalUrl}`} artist={artist} onChanged={onChanged} onUnauthorized={onUnauthorized} />
+        ))}
+        {artists.length === 0 && <li className="text-[14px] text-ink-dim">No artists yet.</li>}
+      </ul>
+      <div className="mt-6 flex justify-end">
+        <button type="button" onClick={onClose} className={ghostButton}>Close</button>
+      </div>
+    </Modal>
   );
 }
 
@@ -360,21 +582,18 @@ function VersionNotes({ notes, onJump, onTick }: { notes: AdminNote[]; onJump: (
   );
 }
 
-function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; onChange: (next: Project | null) => void; onUnauthorized: () => void }) {
+function ProjectDetail({ project, artists, onChange, onBack, onUnauthorized }: { project: Project; artists: Artist[]; onChange: (next: Project | null) => void; onBack: () => void; onUnauthorized: () => void }) {
   const [copied, setCopied] = useState(false);
+  const [copiedPortal, setCopiedPortal] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editingVersion, setEditingVersion] = useState<Version | null>(null);
   const [error, setError] = useState("");
   const players = useRef(new Map<string, PlayerHandle>());
-  const cardRef = useRef<HTMLElement>(null);
   const link = `${window.location.origin}/review/${project.slug}`;
+  const portal = artists.find((a) => a.id === project.artistId);
   const currentStage: Stage = project.versions[0]?.stage ?? "mix";
   const revisionsUsed = project.rounds.filter((r) => r.stage === currentStage).length;
   const openNotes = project.versions.reduce((sum, v) => sum + v.notes.filter((n) => !n.resolvedAt).length, 0);
-
-  // Telegram links open /admin?project=<id>: bring that project into view.
-  useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("project") === project.id) cardRef.current?.scrollIntoView({ block: "start" });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   async function tick(version: Version, note: AdminNote, resolved: boolean) {
     const apply = (resolvedAt: string | null) =>
@@ -417,6 +636,18 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
     }
   }
 
+  async function copyPortal() {
+    if (!portal) return;
+    const url = `${window.location.origin}${portal.portalUrl}`;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      window.prompt("Copy this link:", url);
+    }
+    setCopiedPortal(true);
+    setTimeout(() => setCopiedPortal(false), 2000);
+  }
+
   async function remove(path: string, message: string, apply: () => void) {
     if (!window.confirm(message)) return;
     setError("");
@@ -427,7 +658,11 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
   }
 
   return (
-    <article ref={cardRef} id={`project-${project.id}`} className="scroll-mt-28 rounded-2xl border border-border bg-surface/60 p-6">
+    <>
+    <button type="button" onClick={onBack} className={cn(ghostButton, "mb-5")}>
+      <ArrowLeft className="h-4 w-4" /> All projects
+    </button>
+    <article id={`project-${project.id}`} className="rounded-2xl border border-border bg-surface/60 p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-lg font-semibold">{project.artist} <span className="text-ink-dim">·</span> {project.title}</h3>
@@ -468,9 +703,14 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
             )}
           </div>
         </div>
-        <button type="button" onClick={() => remove(`/api/admin/projects/${project.id}`, `Delete "${project.artist} – ${project.title}" and ALL its versions? The client link stops working. This can't be undone.`, () => onChange(null))} className="text-ink-faint transition-colors hover:text-red-400" aria-label="Delete project">
-          <Trash2 className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-3">
+          <button type="button" onClick={() => setEditing(true)} className={ghostButton}>
+            <Pencil className="h-4 w-4" /> Edit details
+          </button>
+          <button type="button" onClick={() => remove(`/api/admin/projects/${project.id}`, `Delete "${project.artist} – ${project.title}" and ALL its versions? The client link stops working. This can't be undone.`, () => onChange(null))} className="text-ink-faint transition-colors hover:text-red-400" aria-label="Delete project">
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -482,6 +722,14 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
           <ExternalLink className="h-4 w-4" /> Open
         </a>
       </div>
+      {portal && (
+        <p className="mt-3 flex flex-wrap items-center gap-2 text-[12px] text-ink-dim">
+          {project.artist}'s page lists all their projects.
+          <button type="button" onClick={() => void copyPortal()} className="inline-flex items-center gap-1.5 text-ink underline underline-offset-2 hover:text-accent-soft">
+            {copiedPortal ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} {copiedPortal ? "Copied" : "Copy artist page link"}
+          </button>
+        </p>
+      )}
       {project.shareActive && (
         <p className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-ink-dim">
           Friends listen link is on (the artist made it).
@@ -506,9 +754,14 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
                   <span className="text-[12px] text-ink-faint">{formatDate(v.createdAt)} · {formatSize(v.size)}</span>
                   <StatusChip version={v} />
                 </div>
+                <div className="flex items-center gap-3">
+                <button type="button" onClick={() => setEditingVersion(v)} className="text-ink-faint transition-colors hover:text-accent-soft" aria-label={`Edit ${versionLabel(v)}`}>
+                  <Pencil className="h-4 w-4" />
+                </button>
                 <button type="button" onClick={() => remove(`/api/admin/versions/${v.id}`, `Delete ${versionLabel(v)}? Its file is removed for good.`, () => onChange({ ...project, versions: project.versions.filter((x) => x.id !== v.id) }))} className="text-ink-faint transition-colors hover:text-red-400" aria-label={`Delete ${versionLabel(v)}`}>
                   <Trash2 className="h-4 w-4" />
                 </button>
+                </div>
               </div>
               {v.note && <p className="mt-2 text-[14px] leading-relaxed text-ink-dim">{v.note}</p>}
               <p className="mt-1 truncate text-[12px] text-ink-faint">{v.filename}</p>
@@ -531,6 +784,58 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
         </ol>
       )}
     </article>
+    {editing && (
+      <EditProjectDialog
+        project={project}
+        artists={artists}
+        onClose={() => setEditing(false)}
+        onUnauthorized={onUnauthorized}
+        onSaved={(fields) => {
+          onChange({ ...project, ...fields });
+          setEditing(false);
+        }}
+      />
+    )}
+    {editingVersion && (
+      <EditVersionDialog
+        version={editingVersion}
+        onClose={() => setEditingVersion(null)}
+        onUnauthorized={onUnauthorized}
+        onSaved={(note, numbering) => {
+          onChange({
+            ...project,
+            versions: project.versions.map((v) => {
+              const n = numbering.find((x) => x.id === v.id);
+              return { ...v, ...(n ? { stage: n.stage, stageNumber: n.stageNumber } : {}), ...(v.id === editingVersion.id ? { note } : {}) };
+            }),
+          });
+          setEditingVersion(null);
+        }}
+      />
+    )}
+    </>
+  );
+}
+
+const readSelected = () => new URLSearchParams(window.location.search).get("project");
+
+type StatusFilter = "all" | Status;
+
+// One tile per project: name, status, and a way in. Everything else lives in the project view.
+function ProjectTile({ project, onOpen }: { project: Project; onOpen: () => void }) {
+  const openNotes = project.versions.reduce((sum, v) => sum + v.notes.filter((n) => !n.resolvedAt).length, 0);
+  return (
+    <li className="flex flex-col rounded-2xl border border-border bg-surface/60 p-5">
+      <div className="flex items-start justify-between gap-3">
+        <ProjectStatusChip status={project.status} lang="en" />
+        {openNotes > 0 && <span className="rounded-full border border-accent/40 bg-accent/15 px-2 py-0.5 text-[11px] font-semibold text-accent-soft" title="Notes you haven't ticked yet">{openNotes} to do</span>}
+      </div>
+      <h3 className="mt-4 text-lg font-semibold leading-snug [overflow-wrap:anywhere]">{project.title}</h3>
+      <p className="mt-1 text-[13px] text-ink-dim [overflow-wrap:anywhere]">{project.artist}</p>
+      <button type="button" onClick={onOpen} className={cn(ghostButton, "mt-5 self-start")} aria-label={`Open ${project.artist} – ${project.title}`}>
+        Open <ArrowRight className="h-4 w-4" />
+      </button>
+    </li>
   );
 }
 
@@ -538,14 +843,32 @@ export function Admin() {
   const [state, setState] = useState<"loading" | "out" | "in">("loading");
   const [configured, setConfigured] = useState(true);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [artists, setArtists] = useState<Artist[]>([]);
   const [loadError, setLoadError] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(readSelected);
+  const [filter, setFilter] = useState<StatusFilter>("all");
+  const [dialog, setDialog] = useState<"new" | "artists" | null>(null);
+
+  // The address is the navigation: /admin is the list, /admin?project=<id> is one project (Telegram links use it).
+  useEffect(() => {
+    const onPop = () => setSelectedId(readSelected());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  const select = useCallback((id: string | null) => {
+    window.history.pushState(null, "", id ? `/admin?project=${encodeURIComponent(id)}` : "/admin");
+    setSelectedId(id);
+    window.scrollTo(0, 0);
+  }, []);
 
   const loadProjects = useCallback(async () => {
     setLoadError("");
-    const res = await api<{ projects: Project[] }>("/api/admin/projects");
+    const res = await api<{ projects: Project[]; artists: Artist[] }>("/api/admin/projects");
     if (res.status === 401) return setState("out");
-    if (res.ok && res.projects) setProjects(res.projects);
-    else setLoadError(explain(res.error));
+    if (res.ok && res.projects) {
+      setProjects(res.projects);
+      setArtists(res.artists ?? []);
+    } else setLoadError(explain(res.error));
   }, []);
 
   const checkSession = useCallback(async () => {
@@ -562,10 +885,14 @@ export function Admin() {
   async function logout() {
     await api("/api/admin/logout", { method: "POST" });
     setProjects([]);
+    setArtists([]);
     setState("out");
   }
 
   const unauthorized = () => setState("out");
+  const selected = selectedId ? projects.find((p) => p.id === selectedId) : undefined;
+  const visible = projects.filter((p) => filter === "all" || p.status === filter);
+  const countFor = (status: StatusFilter) => (status === "all" ? projects.length : projects.filter((p) => p.status === status).length);
 
   return (
     <div className="min-h-screen bg-bg text-ink">
@@ -584,18 +911,79 @@ export function Admin() {
         {state === "loading" && <Loader2 className="mt-12 h-6 w-6 animate-spin text-ink-dim" aria-label="Loading" />}
         {state === "out" && <Login configured={configured} onSuccess={checkSession} />}
         {state === "in" && (
-          <div className="mt-10 space-y-6">
-            <NewProject onUnauthorized={unauthorized} onCreated={(project) => setProjects((list) => [project, ...list])} />
-            {loadError && <ErrorBox message={loadError} />}
-            {projects.map((project) => (
-              <ProjectCard
-                key={project.id}
-                project={project}
+          <div className="mt-10">
+            {loadError && <div className="mb-4"><ErrorBox message={loadError} /></div>}
+
+            {selectedId ? (
+              selected ? (
+                <ProjectDetail
+                  key={selected.id}
+                  project={selected}
+                  artists={artists}
+                  onBack={() => select(null)}
+                  onUnauthorized={unauthorized}
+                  onChange={(next) => {
+                    if (next === null) {
+                      setProjects((list) => list.filter((p) => p.id !== selected.id));
+                      select(null);
+                    } else setProjects((list) => list.map((p) => (p.id === next.id ? next : p)));
+                    // Artist names/counts may have changed (moved project, new artist): refresh them.
+                    void loadProjects();
+                  }}
+                />
+              ) : (
+                <div>
+                  <button type="button" onClick={() => select(null)} className={ghostButton}><ArrowLeft className="h-4 w-4" /> All projects</button>
+                  <p className="mt-6 text-[14px] text-ink-dim">{projects.length === 0 && !loadError ? "Loading…" : "That project doesn't exist (it may have been deleted)."}</p>
+                </div>
+              )
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div role="group" aria-label="Filter by status" className="flex flex-wrap gap-2">
+                    {(["all", "mixing", "mastering", "finished"] as const).map((value) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={filter === value}
+                        onClick={() => setFilter(value)}
+                        className={cn("rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors", filter === value ? "border-accent/50 bg-accent/15 text-accent-soft" : "border-border text-ink-dim hover:text-ink")}
+                      >
+                        {value === "all" ? "All" : STATUS_LABELS[value]} <span className="text-ink-faint">{countFor(value)}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => setDialog("artists")} className={ghostButton}><Users className="h-4 w-4" /> Artists</button>
+                    <button type="button" onClick={() => setDialog("new")} className={primaryButton}><Plus className="h-4 w-4" /> New project</button>
+                  </div>
+                </div>
+                {visible.length > 0 ? (
+                  <ul className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {visible.map((project) => (
+                      <ProjectTile key={project.id} project={project} onOpen={() => select(project.id)} />
+                    ))}
+                  </ul>
+                ) : (
+                  !loadError && <p className="mt-8 text-[14px] text-ink-dim">{projects.length === 0 ? "No projects yet. Press “New project” to create the first one." : "No projects with this status."}</p>
+                )}
+              </>
+            )}
+
+            {dialog === "new" && (
+              <NewProjectDialog
+                artists={artists}
+                onClose={() => setDialog(null)}
                 onUnauthorized={unauthorized}
-                onChange={(next) => setProjects((list) => (next ? list.map((p) => (p.id === next.id ? next : p)) : list.filter((p) => p.id !== project.id)))}
+                onCreated={(project) => {
+                  setDialog(null);
+                  void loadProjects();
+                  setProjects((list) => [project, ...list]);
+                  select(project.id);
+                }}
               />
-            ))}
-            {projects.length === 0 && !loadError && <p className="text-[14px] text-ink-dim">No projects yet. Create the first one above.</p>}
+            )}
+            {dialog === "artists" && <ArtistsDialog artists={artists} onClose={() => setDialog(null)} onUnauthorized={unauthorized} onChanged={loadProjects} />}
           </div>
         )}
       </main>

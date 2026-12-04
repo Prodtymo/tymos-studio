@@ -14,7 +14,7 @@ export const stageLabel = (stage: string, stageNumber: number): string => `${sta
 
 // The columns every project query needs, in one place.
 export const PROJECT_COLUMNS =
-  "id, slug, artist, title, created_at, status, share_slug, mix_approved_at, mix_approved_by, mix_approved_version, master_approved_at, master_approved_by, master_approved_version";
+  "id, slug, artist, artist_id, title, created_at, status, share_slug, mix_approved_at, mix_approved_by, mix_approved_version, master_approved_at, master_approved_by, master_approved_version";
 
 export type Approval = { at: string; by: string; version: number };
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 // Native <dialog>: the browser handles focus trapping, Escape and the backdrop for us.
 // The caller mounts it to open it and unmounts it (in onClose) to close it.
-export function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
+export function Modal({ title, children, onClose, wide }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -16,7 +16,7 @@ export function Modal({ title, children, onClose }: { title: string; children: R
       onClose={onClose}
       onClick={(event) => event.target === event.currentTarget && ref.current?.close()}
       aria-labelledby="modal-title"
-      className="m-auto w-[min(92vw,28rem)] rounded-2xl border border-border-strong bg-surface p-0 text-ink backdrop:bg-black/70 backdrop:backdrop-blur-sm"
+      className={`m-auto ${wide ? "w-[min(94vw,42rem)]" : "w-[min(92vw,28rem)]"} rounded-2xl border border-border-strong bg-surface p-0 text-ink backdrop:bg-black/70 backdrop:backdrop-blur-sm`}
     >
       <div className="p-6 sm:p-7">
         <h2 id="modal-title" className="text-lg font-semibold">{title}</h2>

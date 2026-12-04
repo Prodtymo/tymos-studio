@@ -87,6 +87,17 @@ Button names in the dashboard move around from time to time, so go by the idea i
   (`/listen/...`). Friends can only play the newest version: no notes, approvals, downloads or older versions,
   and it never counts as "played" for you. The artist can turn the link off (and make a new one); you can turn
   it off too from admin ("Turn it off" under the review link).
+- **Admin list (slice 4).** Projects show as tiles, three per row: name, status and an **Open** button.
+  The filter pills (All / Mixing / Mastering / Finished) narrow the list. Open shows the whole project
+  (`/admin?project=<id>`, which is also what the Telegram links use); **All projects** or the browser Back button returns.
+- **Editing anything.** In a project press **Edit details** to change the artist, song name or status. Each version has
+  a pencil to change its note or switch it between Mix and Master (numbering is redone automatically).
+  This is how you fix a wrong artist name: pick the right artist and the project moves over.
+- **Artists.** The **Artists** button lists everyone. New projects pick from this list, or "+ New artist…".
+  A name typed in twice (any capitals or spaces) still counts as the same artist. Here you can rename an artist
+  (updates all their projects), copy their artist page link, reset that link, or delete an artist with no projects.
+- **Artist page.** Each artist has a secret link `/artist/...` that lists all their projects with a status chip
+  (Mixing / Mastering / Finished) and an Open button to each review page. It shows nothing else. Reset the link if it leaks.
 - **Note colours.** Each timed note has its own colour on the waveform dot and its time chip. Hover a dot to read the note.
 
 ## Database updates
@@ -100,8 +111,9 @@ Each file is run once, in order.
 | `0001_init.sql` | First setup | done |
 | `0002_peaks_and_tracking.sql` | Waveform + played / downloaded labels | done (slice 1 is live) |
 | `0003_notes_and_feedback.sql` | Notes, feedback rounds, revision counting, ticks | done (slice 2 is live) |
-| `0004_stages_approvals_share.sql` | Mix/master stages, status, approvals, friends link | run before deploying slice 3. Run it ONCE: a second run errors with "duplicate column" |
+| `0004_stages_approvals_share.sql` | Mix/master stages, status, approvals, friends link | done (slice 3 is live) |
+| `0005_artists.sql` | Artists table + each project linked to an artist | run before deploying slice 4. Run it ONCE: a second run errors with "duplicate column" |
 
 ## What is not built yet
 
-- Artist portal with all of an artist's projects
+- Nothing planned right now.

@@ -15,5 +15,8 @@
 /listen/*
   X-Robots-Tag: noindex, nofollow
 
+/artist/*
+  X-Robots-Tag: noindex, nofollow
+
 /api/*
   X-Robots-Tag: noindex, nofollow

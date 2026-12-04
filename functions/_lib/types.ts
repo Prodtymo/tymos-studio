@@ -14,6 +14,7 @@ export interface ProjectRow {
   artist: string;
   title: string;
   created_at: string;
+  artist_id: string | null; // known artist this project belongs to (null only for very old rows)
   status: string; // mixing | mastering | finished
   share_slug: string | null; // listen-only link for friends; null = none / revoked
   mix_approved_at: string | null;

@@ -12,7 +12,7 @@ export function PageMeta() {
   useEffect(() => {
     const page = pages[pathname];
     // Private tools (never indexed): the admin page and per-client review links.
-    const privateTitle = pathname === "/admin" ? "Admin" : pathname.startsWith("/review/") ? (lang === "sk" ? "Kontrola mixu" : "Mix review") : pathname.startsWith("/listen/") ? (lang === "sk" ? "Počúvanie" : "Listen") : null;
+    const privateTitle = pathname === "/admin" ? "Admin" : pathname.startsWith("/review/") ? (lang === "sk" ? "Kontrola mixu" : "Mix review") : pathname.startsWith("/listen/") ? (lang === "sk" ? "Počúvanie" : "Listen") : pathname.startsWith("/artist/") ? (lang === "sk" ? "Tvoje projekty" : "Your projects") : null;
     const title = `${privateTitle ?? (page ? page[lang === "sk" ? 0 : 1] : lang === "sk" ? "Stránka sa nenašla" : "Page not found")} | Tymo's Studio`;
     const description = page?.[lang === "sk" ? 2 : 3] ?? "Tymo's Studio";
     document.title = title;

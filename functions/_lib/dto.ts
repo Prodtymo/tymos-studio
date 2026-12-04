@@ -39,6 +39,7 @@ export const adminProject = (p: ProjectRow, versions: VersionRow[], notes: NoteR
     id: p.id,
     slug: p.slug,
     artist: p.artist,
+    artistId: p.artist_id,
     title: p.title,
     createdAt: p.created_at,
     status: p.status,
