@@ -14,12 +14,12 @@ for (const [route, [label, , description]] of Object.entries(pages)) {
   if (route === '/') await writeFile('dist/index.html', html);
   else { await mkdir(`dist${route}`, { recursive: true }); await writeFile(`dist${route}/index.html`, html); }
 }
-// Private tool pages: never indexed. /review/* is a wildcard (one unguessable link per project),
+// Private tool pages: never indexed. /review/* and /listen/* are wildcards (one unguessable link per project),
 // so it has a single shell page that public/_redirects rewrites every review link to.
 const privateShell = template
   .replace(/<title>.*?<\/title>/, `<title>${escape("Tymo's Studio")}</title>`)
   .replace('</head>', '<meta name="robots" content="noindex,nofollow" /></head>');
-for (const route of ['/admin', '/review']) {
+for (const route of ['/admin', '/review', '/listen']) {
   await mkdir(`dist${route}`, { recursive: true });
   await writeFile(`dist${route}/index.html`, privateShell);
 }

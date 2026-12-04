@@ -1,6 +1,7 @@
 import { fail, json, param, readJsonObject, sameOrigin } from "../../../../_lib/http.ts";
 import { newId, SLUG_RE } from "../../../../_lib/ids.ts";
 import { MAX_NOTES_PER_VERSION, parseNoteInput, publicNote, type NoteRow } from "../../../../_lib/notes.ts";
+import { approvalOf, isStage, PROJECT_COLUMNS } from "../../../../_lib/stages.ts";
 import type { Env, ProjectRow } from "../../../../_lib/types.ts";
 
 // Saves a draft note on the latest version. Drafts stay private to the artist until "Send feedback".
@@ -13,14 +14,15 @@ export const onRequestPost: PagesFunction<Env, "slug"> = async ({ request, env, 
   const parsed = parseNoteInput(body.value);
   if (!parsed.ok) return fail(parsed.error, 400);
 
-  const project = await env.DB.prepare("SELECT id, slug, artist, title, created_at FROM projects WHERE slug = ?1").bind(slug).first<ProjectRow>();
+  const project = await env.DB.prepare(`SELECT ${PROJECT_COLUMNS} FROM projects WHERE slug = ?1`).bind(slug).first<ProjectRow>();
   if (!project) return fail("not_found", 404);
-  const latest = await env.DB.prepare("SELECT id, number FROM versions WHERE project_id = ?1 ORDER BY number DESC LIMIT 1")
+  const latest = await env.DB.prepare("SELECT id, number, stage FROM versions WHERE project_id = ?1 ORDER BY number DESC LIMIT 1")
     .bind(project.id)
-    .first<{ id: string; number: number }>();
+    .first<{ id: string; number: number; stage: string }>();
   if (!latest) return fail("no_versions", 409);
   // Notes only go on the latest version; a newer upload may have appeared while the page was open.
   if (body.value.version !== latest.number) return fail("not_latest_version", 409);
+  if (approvalOf(project, isStage(latest.stage) ? latest.stage : "mix")) return fail("stage_approved", 409);
 
   const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM notes WHERE version_id = ?1").bind(latest.id).first<{ n: number }>();
   if ((count?.n ?? 0) >= MAX_NOTES_PER_VERSION) return fail("too_many_notes", 409);

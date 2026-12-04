@@ -25,14 +25,14 @@ const base = { artist: 'Maty', title: 'Song', versionNumber: 3, round: 1, includ
 
 test('feedbackMessage: overall note last, times sorted, link included', () => {
   const text = feedbackMessage({ ...base, notes: [{ time_sec: null, body: 'warmer' }, { time_sec: 65, body: 'late' }, { time_sec: 5, body: 'early' }] });
-  assert.ok(text.includes('Revision 1 of 2'));
+  assert.ok(text.includes('Mix revision 1 of 2'));
   assert.ok(text.indexOf('0:05: early') < text.indexOf('1:05: late'));
   assert.ok(text.indexOf('1:05: late') < text.indexOf('Overall: warmer'));
   assert.ok(text.endsWith('Open: https://x.test/admin?project=1'));
 });
 
 test('feedbackMessage flags extra revisions', () => {
-  assert.ok(feedbackMessage({ ...base, round: 3, extra: true, notes: [{ time_sec: 1, body: 'a' }] }).includes('EXTRA revision (round 3, 2 included)'));
+  assert.ok(feedbackMessage({ ...base, round: 3, extra: true, notes: [{ time_sec: 1, body: 'a' }] }).includes('EXTRA mix revision (round 3, 2 included)'));
 });
 
 test('feedbackMessage stays under Telegram limit with a pile of notes', () => {

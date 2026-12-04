@@ -74,6 +74,21 @@ Button names in the dashboard move around from time to time, so go by the idea i
   artist never sees the ticks. Clicking a note's time plays that version from there.
 - Notes on older versions stay readable (and unsent drafts are labelled "not sent").
 
+- **Mix and Master (slice 3).** When you upload, pick **Mix** or **Master** (it defaults to Master once the
+  mix is approved). Numbering is separate: Mix v1, v2... and Master v1, v2... Revisions are counted
+  separately too: 2 for mixing, 2 for mastering. Notes always go on the newest version.
+- **Status.** Mixing, Mastering or Finished. You can set it by hand in admin. Approvals move it forward:
+  approving the mix sets Mastering, approving the final master sets Finished. The artist sees it as a chip.
+- **Approvals.** The artist presses **Approve this mix** (or **Approve the final master**), types their name,
+  and confirms. There is no undo (they text you if they change their mind). You get a Telegram ping, and admin
+  shows who approved and when. An approved stage is closed: no more notes or feedback on it. If you
+  upload a Master afterwards, notes open again for that stage.
+- **Friends link.** The artist's **Share** button shows a warning, then creates a listen-only link
+  (`/listen/...`). Friends can only play the newest version: no notes, approvals, downloads or older versions,
+  and it never counts as "played" for you. The artist can turn the link off (and make a new one); you can turn
+  it off too from admin ("Turn it off" under the review link).
+- **Note colours.** Each timed note has its own colour on the waveform dot and its time chip. Hover a dot to read the note.
+
 ## Database updates
 
 When a new feature needs new database columns, the file is in `migrations/`. Open it, copy all of it,
@@ -84,9 +99,9 @@ Each file is run once, in order.
 | --- | --- | --- |
 | `0001_init.sql` | First setup | done |
 | `0002_peaks_and_tracking.sql` | Waveform + played / downloaded labels | done (slice 1 is live) |
-| `0003_notes_and_feedback.sql` | Notes, feedback rounds, revision counting, ticks | run before deploying slice 2 |
+| `0003_notes_and_feedback.sql` | Notes, feedback rounds, revision counting, ticks | done (slice 2 is live) |
+| `0004_stages_approvals_share.sql` | Mix/master stages, status, approvals, friends link | run before deploying slice 3. Run it ONCE: a second run errors with "duplicate column" |
 
 ## What is not built yet
 
-- Mix / master switch, approve buttons, project statuses, listen-only share link
 - Artist portal with all of an artist's projects

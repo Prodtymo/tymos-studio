@@ -6,12 +6,14 @@ import { PageHeader } from "../components/PageHeader";
 import { WaveformPlayer, type PlayerHandle } from "../components/WaveformPlayer";
 import { Modal, modalGhostButton, modalPrimaryButton } from "../components/Modal";
 import { NotesBoard, OldNotes } from "../components/NotesBoard";
-import type { Review as ReviewData, ReviewVersion as Version } from "../lib/review-types";
+import { noteMarkers } from "../lib/note-colors";
+import { ApprovalNote, ApproveButton, ProjectStatusChip, ShareButton } from "../components/ReviewActions";
+import { versionLabel, type Review as ReviewData, type ReviewVersion as Version } from "../lib/review-types";
 
 // Client-facing review page (private link, no login).
 // Slice 1: wide layout, waveform player, download with a heads-up popup.
 // Slice 2: notes pinned to the song (or overall), Send feedback with revision counting.
-// Next: approvals, listen-only share link.
+// Slice 3: mix/master stages, status chip, approvals, listen-only share link for friends.
 
 type Content = {
   kicker: string;
@@ -168,6 +170,7 @@ export function Review() {
             <span className="inline-block rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-accent-soft">{c.kicker}</span>
             <h1 className="font-display mt-6 text-4xl font-bold tracking-tight sm:text-5xl lg:text-6xl">{review.project.title}</h1>
             <p className="mt-2 text-lg text-ink-dim sm:text-xl">{review.project.artist}</p>
+            <p className="mt-4"><ProjectStatusChip status={review.project.status} lang={lang} /></p>
 
             {!latest && <p className="mt-10 text-ink-dim">{c.noVersions}</p>}
 
@@ -177,10 +180,13 @@ export function Review() {
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
                       <h2 id="current-heading" className="text-[12px] font-semibold uppercase tracking-[0.14em] text-accent-soft">{c.current}</h2>
-                      <p className="mt-3 text-3xl font-semibold sm:text-4xl">v{latest.number}</p>
+                      <p className="mt-3 text-3xl font-semibold sm:text-4xl">{versionLabel(latest)}</p>
                       <p className="mt-1 text-[13px] text-ink-dim">{date(latest.createdAt)}</p>
                     </div>
-                    {downloadButton(latest)}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ShareButton slug={slug} existing={review.share?.url ?? null} lang={lang} onChanged={load} />
+                      {downloadButton(latest)}
+                    </div>
                   </div>
                   {latest.note && <p className="mt-4 max-w-3xl text-base leading-relaxed text-ink-dim sm:text-lg">{latest.note}</p>}
                   <div className="mt-8">
@@ -192,10 +198,17 @@ export function Review() {
                       peaks={latest.peaks}
                       size={latest.size}
                       labels={labels}
-                      markers={latest.notes.filter((n) => n.time !== null).map((n) => n.time as number)}
+                      markers={noteMarkers(latest.notes)}
                       onTick={(tick) => setPlayhead(tick.time)}
                       onListened={reportListened(latest.number)}
                     />
+                  </div>
+                  <div className="mt-8">
+                    {review.stageApproved && review.approvals[latest.stage] ? (
+                      <ApprovalNote stage={latest.stage} approval={review.approvals[latest.stage] as NonNullable<typeof review.approvals.mix>} lang={lang} />
+                    ) : (
+                      <ApproveButton slug={slug} version={latest} artist={review.project.artist} hasUnsent={latest.notes.some((n) => !n.sent)} lang={lang} onDone={load} />
+                    )}
                   </div>
                 </section>
                 <section className="rounded-3xl border border-border bg-surface/60 p-6 sm:p-7" aria-label="Notes">
@@ -204,6 +217,7 @@ export function Review() {
                     slug={slug}
                     version={latest}
                     revisions={review.revisions}
+                    closed={review.stageApproved}
                     playhead={playhead}
                     lang={lang}
                     onJump={(seconds) => playerRef.current?.seek(seconds, true)}
@@ -221,7 +235,7 @@ export function Review() {
                     <li key={v.number} className="rounded-2xl border border-border bg-surface/60 p-5 sm:p-6">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-baseline gap-3">
-                          <span className="text-lg font-semibold">v{v.number}</span>
+                          <span className="text-lg font-semibold">{versionLabel(v)}</span>
                           <span className="text-[12px] text-ink-faint">{date(v.createdAt)}</span>
                         </div>
                         {downloadButton(v)}

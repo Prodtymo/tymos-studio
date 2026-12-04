@@ -56,3 +56,7 @@ test('content-disposition forces a download and keeps Slovak letters', () => {
   assert.match(slovak, /filename\*=UTF-8''%C5%BDaneta/);
   assert.doesNotMatch(contentDisposition('he said "hi"\\.mp3'), /filename="[^"]*"[^;]*"/, 'quotes cannot break out of the header value');
 });
+
+test('download names accept a stage label like "Master v1"', () => {
+  assert.equal(downloadFilename('A', 'B', 'Master v1', 'wav'), 'A - B (Master v1).wav');
+});

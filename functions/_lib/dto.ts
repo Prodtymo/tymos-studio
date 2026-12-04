@@ -1,11 +1,14 @@
 import { extensionOf } from "./audio.ts";
 import { adminNote, type NoteRow, type RoundRow } from "./notes.ts";
+import { approvalsOf, isStage, type Stage } from "./stages.ts";
 import type { ProjectRow, VersionRow } from "./types.ts";
 
 // What the admin UI sees. Storage keys never leave the server.
 export const adminVersion = (v: VersionRow, notes: NoteRow[] = [], roundNumbers: Map<string, number> = new Map()) => ({
   id: v.id,
   number: v.number,
+  stage: v.stage,
+  stageNumber: v.stage_number,
   note: v.note,
   filename: v.filename,
   format: extensionOf(v.filename),
@@ -30,14 +33,20 @@ export const adminProject = (p: ProjectRow, versions: VersionRow[], notes: NoteR
     list.push(n);
     byVersion.set(n.version_id, list);
   }
+  // Revisions are counted per stage; the one that matters is the stage of the newest version.
+  const latestStage: Stage = versions[0] && isStage(versions[0].stage) ? versions[0].stage : "mix";
   return {
     id: p.id,
     slug: p.slug,
     artist: p.artist,
     title: p.title,
     createdAt: p.created_at,
-    revisionsUsed: rounds.length,
-    rounds: rounds.map((r) => ({ number: r.number, versionNumber: r.version_number, extra: r.extra === 1, createdAt: r.created_at })),
+    status: p.status,
+    approvals: approvalsOf(p),
+    shareActive: p.share_slug !== null,
+    currentStage: latestStage,
+    revisionsUsed: rounds.filter((r) => r.stage === latestStage).length,
+    rounds: rounds.map((r) => ({ stage: r.stage, number: r.number, versionNumber: r.version_number, extra: r.extra === 1, createdAt: r.created_at })),
     versions: versions.map((v) => adminVersion(v, byVersion.get(v.id) ?? [], roundNumbers)),
   };
 };

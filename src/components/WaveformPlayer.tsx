@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Pause, Play } from "lucide-react";
 import { decodePeaks, peaksFromAudio } from "../lib/peaks";
+import type { Marker } from "../lib/note-colors";
 
 // Voice-note style player: round play button, a bar waveform that fills the width, white where it
 // has played and grey where it hasn't. Click, tap or drag the bars to jump around.
@@ -31,8 +32,8 @@ type Props = {
   large?: boolean;
   /** Called once, after a few seconds of real playback (not when the page merely loads). */
   onListened?: () => void;
-  /** Note times (seconds), drawn as dots above the waveform. Pass [] to reserve the space without any. */
-  markers?: number[];
+  /** Notes, drawn as coloured dots above the waveform; hovering a dot shows the note. Pass [] to reserve the space without any. */
+  markers?: Marker[];
   /** Playhead position, reported while playing, on pause and on every seek. */
   onTick?: (tick: PlayerTick) => void;
 };
@@ -55,14 +56,15 @@ export const WaveformPlayer = forwardRef<PlayerHandle, Props>(function WaveformP
   const dragging = useRef(false);
   const listened = useRef({ seconds: 0, last: 0, reported: false });
   const onListenedRef = useRef(onListened);
-  const colors = useRef({ played: "#f5f5f7", idle: "#7d7d8a", marker: "#a78bfa" });
-  const markersRef = useRef<number[] | undefined>(markers);
+  const colors = useRef({ played: "#f5f5f7", idle: "#7d7d8a" });
+  const markersRef = useRef<Marker[] | undefined>(markers);
   const onTickRef = useRef(onTick);
 
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
   const [fallback, setFallback] = useState<Uint8Array | null>(null);
+  const [hover, setHover] = useState<{ x: number; marker: Marker } | null>(null);
 
   const barsHeight = large ? 96 : 64;
   const strip = markers ? MARKER_STRIP : 0;
@@ -79,6 +81,16 @@ export const WaveformPlayer = forwardRef<PlayerHandle, Props>(function WaveformP
     onTickRef.current?.({ time: audio.currentTime, playing: !audio.paused });
   }, []);
 
+  // Same bar layout for drawing and for finding which dot the mouse is over.
+  const layout = (width: number) => {
+    const barWidth = width < 480 ? 2 : 3;
+    const gap = 2;
+    const pitch = barWidth + gap;
+    const count = Math.max(1, Math.floor((width + gap) / pitch));
+    const span = count * pitch - gap;
+    return { barWidth, gap, pitch, count, span, offset: (width - span) / 2 };
+  };
+
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
     const context = canvas?.getContext("2d");
@@ -93,11 +105,7 @@ export const WaveformPlayer = forwardRef<PlayerHandle, Props>(function WaveformP
     context.clearRect(0, 0, width, height);
 
     // As many bars as fit: slimmer on phones, chunkier on big screens.
-    const barWidth = width < 480 ? 2 : 3;
-    const gap = 2;
-    const pitch = barWidth + gap;
-    const count = Math.max(1, Math.floor((width + gap) / pitch));
-    const offset = (width - (count * pitch - gap)) / 2;
+    const { barWidth, pitch, count, offset, span } = layout(width);
 
     const audio = audioRef.current;
     const length = audio && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
@@ -127,10 +135,9 @@ export const WaveformPlayer = forwardRef<PlayerHandle, Props>(function WaveformP
     // Note markers: a dot above the spot each note points at.
     const marks = markersRef.current;
     if (marks?.length && length) {
-      context.fillStyle = colors.current.marker;
-      const span = count * pitch - gap;
-      for (const t of marks) {
-        const x = offset + Math.min(1, Math.max(0, t / length)) * span;
+      for (const mark of marks) {
+        const x = offset + Math.min(1, Math.max(0, mark.time / length)) * span;
+        context.fillStyle = mark.color;
         context.beginPath();
         context.arc(x, 4.5, 3.5, 0, Math.PI * 2);
         context.fill();
@@ -144,7 +151,6 @@ export const WaveformPlayer = forwardRef<PlayerHandle, Props>(function WaveformP
     colors.current = {
       played: styles.getPropertyValue("--color-ink").trim() || "#f5f5f7",
       idle: styles.getPropertyValue("--color-ink-faint").trim() || "#7d7d8a",
-      marker: styles.getPropertyValue("--color-accent-soft").trim() || "#a78bfa",
     };
     draw();
   }, [draw]);
@@ -154,7 +160,7 @@ export const WaveformPlayer = forwardRef<PlayerHandle, Props>(function WaveformP
     draw();
   }, [bars, draw]);
 
-  const markersKey = markers ? markers.join(",") : "";
+  const markersKey = markers ? markers.map((m) => `${m.id}:${m.time}:${m.color}`).join(",") : "";
   useEffect(() => {
     markersRef.current = markers;
     draw();
@@ -298,6 +304,30 @@ export const WaveformPlayer = forwardRef<PlayerHandle, Props>(function WaveformP
     return (event.clientX - rect.left) / rect.width;
   };
 
+  // Which note dot (if any) is under the pointer: only the strip above the bars counts.
+  const markerAt = (event: PointerEvent<HTMLDivElement>) => {
+    const marks = markersRef.current;
+    const audio = audioRef.current;
+    const length = audio && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+    if (!marks?.length || !length) return null;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    if (y > strip + 6) return null;
+    const { offset, span } = layout(rect.width);
+    let best: { x: number; marker: Marker } | null = null;
+    let bestDistance = 10;
+    for (const marker of marks) {
+      const mx = offset + Math.min(1, Math.max(0, marker.time / length)) * span;
+      const distance = Math.abs(mx - x);
+      if (distance <= bestDistance) {
+        best = { x: mx, marker };
+        bestDistance = distance;
+      }
+    }
+    return best;
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const audio = audioRef.current;
     if (event.key === " " || event.key === "Enter") toggle();
@@ -336,13 +366,29 @@ export const WaveformPlayer = forwardRef<PlayerHandle, Props>(function WaveformP
               event.currentTarget.setPointerCapture(event.pointerId);
               seekToFraction(fractionAt(event));
             }}
-            onPointerMove={(event) => dragging.current && seekToFraction(fractionAt(event))}
+            onPointerMove={(event) => {
+              if (dragging.current) seekToFraction(fractionAt(event));
+              else if (event.pointerType === "mouse") setHover(markerAt(event));
+            }}
+            onPointerLeave={() => setHover(null)}
             onPointerUp={() => (dragging.current = false)}
             onPointerCancel={() => (dragging.current = false)}
             style={{ height }}
             className="relative w-full cursor-pointer touch-pan-y select-none rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-soft"
           >
             <canvas ref={canvasRef} className="block h-full w-full" />
+            {hover && (
+              <div
+                role="tooltip"
+                style={{ left: Math.min(Math.max(hover.x, 110), Math.max(110, widthRef.current - 110)), borderColor: hover.marker.color }}
+                className="pointer-events-none absolute bottom-full z-20 mb-1.5 w-max max-w-[13.5rem] -translate-x-1/2 rounded-lg border bg-surface px-3 py-2 text-[13px] leading-snug text-ink shadow-lg"
+              >
+                <span className="mb-0.5 block text-[11px] font-semibold tabular-nums" style={{ color: hover.marker.color }}>
+                  {formatTime(hover.marker.time)}
+                </span>
+                <span className="line-clamp-4 whitespace-pre-wrap break-words">{hover.marker.text}</span>
+              </div>
+            )}
           </div>
           <div className="mt-1.5 flex justify-between text-[12px] tabular-nums text-ink-faint">
             <span>{formatTime(current)}</span>

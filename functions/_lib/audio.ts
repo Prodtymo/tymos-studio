@@ -21,9 +21,9 @@ export function cleanFilename(name: string): string {
 
 // "Maty Drion - Nech To Tak (v2).mp3": what the artist sees in their Downloads folder.
 // Built from project data, never from the uploaded filename (that stays private).
-export function downloadFilename(artist: string, title: string, number: number, ext: string): string {
+export function downloadFilename(artist: string, title: string, label: number | string, ext: string): string {
   // eslint-disable-next-line no-control-regex
-  const base = `${artist} - ${title} (v${number})`.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim().slice(0, 150);
+  const base = `${artist} - ${title} (${typeof label === "number" ? `v${label}` : label})`.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim().slice(0, 150);
   return `${base || "mix"}.${ext}`;
 }
 

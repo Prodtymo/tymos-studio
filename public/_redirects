@@ -1,3 +1,4 @@
 # Every client review link is /review/<unguessable-slug>. There is no file per link,
 # so rewrite them all (HTTP 200, URL unchanged) to the shell page the build generates.
 /review/* /review/ 200
+/listen/* /listen/ 200

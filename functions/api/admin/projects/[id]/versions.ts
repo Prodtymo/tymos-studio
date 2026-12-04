@@ -4,6 +4,7 @@ import { adminVersion } from "../../../../_lib/dto.ts";
 import { fail, json, param } from "../../../../_lib/http.ts";
 import { newId } from "../../../../_lib/ids.ts";
 import { validPeaks } from "../../../../_lib/peaks.ts";
+import { isStage } from "../../../../_lib/stages.ts";
 import { VERSION_COLUMNS, type Env, type VersionRow } from "../../../../_lib/types.ts";
 
 const MAX_NOTE = 500;
@@ -22,6 +23,8 @@ export const onRequestPost: PagesFunction<Env, "id"> = async ({ request, env, pa
   const filename = cleanFilename(url.searchParams.get("filename") ?? "");
   const note = (url.searchParams.get("note") ?? "").trim();
   const peaks = validPeaks(url.searchParams.get("peaks")); // optional: waveform bars worked out in the admin's browser
+  const stage = url.searchParams.get("stage") ?? "mix"; // mix | master, picked by the toggle at upload
+  if (!isStage(stage)) return fail("invalid_stage", 400);
   const contentType = AUDIO_TYPES[extensionOf(filename)];
   if (!filename || !contentType) return fail("unsupported_type", 415);
   if (note.length > MAX_NOTE) return fail("field_too_long", 400);
@@ -46,10 +49,12 @@ export const onRequestPost: PagesFunction<Env, "id"> = async ({ request, env, pa
   for (let attempt = 0; ; attempt++) {
     try {
       await env.DB.prepare(
-        `INSERT INTO versions (id, project_id, number, note, filename, r2_key, content_type, size, created_at, peaks)
-         VALUES (?1, ?2, (SELECT COALESCE(MAX(number), 0) + 1 FROM versions WHERE project_id = ?2), ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+        `INSERT INTO versions (id, project_id, number, stage, stage_number, note, filename, r2_key, content_type, size, created_at, peaks)
+         VALUES (?1, ?2, (SELECT COALESCE(MAX(number), 0) + 1 FROM versions WHERE project_id = ?2), ?10,
+                 (SELECT COALESCE(MAX(COALESCE(stage_number, number)), 0) + 1 FROM versions WHERE project_id = ?2 AND stage = ?10),
+                 ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
       )
-        .bind(id, projectId, note, filename, key, contentType, size, createdAt, peaks)
+        .bind(id, projectId, note, filename, key, contentType, size, createdAt, peaks, stage)
         .run();
       break;
     } catch (error) {

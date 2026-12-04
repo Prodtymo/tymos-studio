@@ -1,3 +1,4 @@
+import { colorMap, noteMarkers } from "../lib/note-colors";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AlertCircle, Check, Copy, ExternalLink, Loader2, Lock, LogOut, Plus, Square, SquareCheckBig, Trash2, Upload } from "lucide-react";
 import { PageHeader } from "../components/PageHeader";
@@ -17,9 +18,15 @@ type AdminNote = {
   resolvedAt: string | null;
 };
 
+type Stage = "mix" | "master";
+type Status = "mixing" | "mastering" | "finished";
+type Approval = { at: string; by: string; version: number } | null;
+
 type Version = {
   id: string;
   number: number;
+  stage: Stage;
+  stageNumber: number;
   note: string;
   filename: string;
   format: string;
@@ -33,8 +40,22 @@ type Version = {
   notes: AdminNote[];
 };
 const PLAYER_LABELS = { play: "Play", pause: "Pause", seek: "Position in the song" };
-type Round = { number: number; versionNumber: number; extra: boolean; createdAt: string };
-type Project = { id: string; slug: string; artist: string; title: string; createdAt: string; revisionsUsed: number; rounds: Round[]; versions: Version[] };
+type Round = { stage: Stage; number: number; versionNumber: number; extra: boolean; createdAt: string };
+type Project = {
+  id: string;
+  slug: string;
+  artist: string;
+  title: string;
+  createdAt: string;
+  status: Status;
+  approvals: { mix: Approval; master: Approval };
+  shareActive: boolean;
+  rounds: Round[];
+  versions: Version[];
+};
+const versionLabel = (v: Pick<Version, "stage" | "stageNumber">) => `${v.stage === "master" ? "Master" : "Mix"} v${v.stageNumber}`;
+const nextStageNumber = (project: Project, stage: Stage) => Math.max(0, ...project.versions.filter((v) => v.stage === stage).map((v) => v.stageNumber)) + 1;
+const STATUS_LABELS: Record<Status, string> = { mixing: "Mixing", mastering: "Mastering", finished: "Finished" };
 const INCLUDED_REVISIONS = 2;
 type ApiResult<T> = { ok: boolean; status: number; error?: string } & Partial<T>;
 
@@ -67,10 +88,10 @@ async function api<T = object>(path: string, init: RequestInit & { json?: unknow
 }
 
 // fetch() can't report upload progress, XHR can. The raw file is the request body.
-function uploadVersion(projectId: string, file: File, note: string, peaks: string | null, onProgress: (fraction: number) => void): Promise<ApiResult<{ version: Version }>> {
+function uploadVersion(projectId: string, file: File, note: string, peaks: string | null, stage: Stage, onProgress: (fraction: number) => void): Promise<ApiResult<{ version: Version }>> {
   return new Promise((resolve) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `/api/admin/projects/${projectId}/versions?filename=${encodeURIComponent(file.name)}&note=${encodeURIComponent(note)}${peaks ? `&peaks=${peaks}` : ""}`);
+    xhr.open("POST", `/api/admin/projects/${projectId}/versions?filename=${encodeURIComponent(file.name)}&stage=${stage}&note=${encodeURIComponent(note)}${peaks ? `&peaks=${peaks}` : ""}`);
     xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
@@ -206,7 +227,9 @@ function UploadForm({ project, onUploaded, onUnauthorized }: { project: Project;
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const nextNumber = (project.versions[0]?.number ?? 0) + 1;
+  // After the mix is approved (or the status says mastering), the next upload is most likely a master.
+  const [stage, setStage] = useState<Stage>(project.status !== "mixing" || project.approvals.mix ? "master" : "mix");
+  const nextLabel = versionLabel({ stage, stageNumber: nextStageNumber(project, stage) });
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -223,7 +246,7 @@ function UploadForm({ project, onUploaded, onUnauthorized }: { project: Project;
       peaks = null;
     }
     setAnalysing(false);
-    const res = await uploadVersion(project.id, file, note.trim(), peaks, setProgress);
+    const res = await uploadVersion(project.id, file, note.trim(), peaks, stage, setProgress);
     setProgress(null);
     if (res.status === 401) return onUnauthorized();
     if (res.ok && res.version) {
@@ -247,10 +270,26 @@ function UploadForm({ project, onUploaded, onUnauthorized }: { project: Project;
         )}
       >
         <Upload className="h-5 w-5 text-accent-soft" />
-        <span className="text-[14px] text-ink">{file ? file.name : `Drop the export for v${nextNumber} here, or click to choose`}</span>
+        <span className="text-[14px] text-ink">{file ? file.name : `Drop the export for ${nextLabel} here, or click to choose`}</span>
         <span className="text-[12px] text-ink-faint">{file ? formatSize(file.size) : "MP3 recommended (320 kbps). WAV, M4A and FLAC work too. Max 90 MB."}</span>
         <input ref={inputRef} type="file" accept=".mp3,.wav,.m4a,.flac,audio/*" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
       </label>
+      <div role="group" aria-label="What is this export?" className="flex gap-2">
+        {(["mix", "master"] as const).map((option) => (
+          <button
+            key={option}
+            type="button"
+            onClick={() => setStage(option)}
+            aria-pressed={stage === option}
+            className={cn(
+              "rounded-full border px-4 py-1.5 text-[13px] font-semibold transition-colors",
+              stage === option ? "border-accent/50 bg-accent/15 text-accent-soft" : "border-border text-ink-dim hover:text-ink",
+            )}
+          >
+            {option === "mix" ? "Mix" : "Master"}
+          </button>
+        ))}
+      </div>
       <div>
         <label htmlFor={`note-${project.id}`} className={labelClass}>What changed? (optional)</label>
         <textarea id={`note-${project.id}`} rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Vocals up 1.5 dB, less reverb on the snare" className={cn(inputClass, "resize-none")} />
@@ -263,7 +302,7 @@ function UploadForm({ project, onUploaded, onUnauthorized }: { project: Project;
       )}
       <button type="submit" disabled={!file || uploading} className={primaryButton}>
         {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-        {analysing ? "Analysing waveform…" : uploading ? `Uploading ${Math.round(progress * 100)}%` : `Upload as v${nextNumber}`}
+        {analysing ? "Analysing waveform…" : uploading ? `Uploading ${Math.round(progress * 100)}%` : `Upload as ${nextLabel}`}
       </button>
     </form>
   );
@@ -274,6 +313,7 @@ function VersionNotes({ notes, onJump, onTick }: { notes: AdminNote[]; onJump: (
   if (!notes.length) return null;
   const rounds = [...new Set(notes.map((n) => n.round ?? 0))].sort((a, b) => a - b);
   const open = notes.filter((n) => !n.resolvedAt).length;
+  const colors = colorMap(notes);
   return (
     <div className="mt-4 rounded-xl border border-border bg-bg/40 p-4">
       <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-ink-dim">
@@ -304,7 +344,8 @@ function VersionNotes({ notes, onJump, onTick }: { notes: AdminNote[]; onJump: (
                       type="button"
                       onClick={() => onJump(n.time as number)}
                       aria-label={`Play from ${formatClock(n.time)}`}
-                      className="mt-0.5 shrink-0 rounded-full bg-accent/15 px-2.5 py-0.5 text-[12px] font-semibold tabular-nums text-accent-soft transition-colors hover:bg-accent/25"
+                      style={{ color: colors.get(n.id), backgroundColor: `${colors.get(n.id)}26` }}
+                      className="mt-0.5 shrink-0 rounded-full px-2.5 py-0.5 text-[12px] font-semibold tabular-nums transition-[filter] hover:brightness-125"
                     >
                       {formatClock(n.time)}
                     </button>
@@ -325,6 +366,8 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
   const players = useRef(new Map<string, PlayerHandle>());
   const cardRef = useRef<HTMLElement>(null);
   const link = `${window.location.origin}/review/${project.slug}`;
+  const currentStage: Stage = project.versions[0]?.stage ?? "mix";
+  const revisionsUsed = project.rounds.filter((r) => r.stage === currentStage).length;
   const openNotes = project.versions.reduce((sum, v) => sum + v.notes.filter((n) => !n.resolvedAt).length, 0);
 
   // Telegram links open /admin?project=<id>: bring that project into view.
@@ -343,6 +386,25 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
       apply(note.resolvedAt);
       setError(explain(res.error));
     }
+  }
+
+  async function setStatus(status: Status) {
+    const before = project.status;
+    onChange({ ...project, status });
+    const res = await api(`/api/admin/projects/${project.id}`, { method: "PATCH", json: { status } });
+    if (res.status === 401) return onUnauthorized();
+    if (!res.ok) {
+      onChange({ ...project, status: before });
+      setError(explain(res.error));
+    }
+  }
+
+  async function revokeShare() {
+    if (!window.confirm("Turn off the friends' listen link? Anyone who has it stops being able to listen.")) return;
+    const res = await api(`/api/admin/projects/${project.id}`, { method: "PATCH", json: { revokeShare: true } });
+    if (res.status === 401) return onUnauthorized();
+    if (res.ok) onChange({ ...project, shareActive: false });
+    else setError(explain(res.error));
   }
 
   async function copy() {
@@ -371,15 +433,40 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
           <h3 className="text-lg font-semibold">{project.artist} <span className="text-ink-dim">·</span> {project.title}</h3>
           <p className="mt-1 text-[12px] text-ink-faint">Created {formatDate(project.createdAt)} · {project.versions.length} {project.versions.length === 1 ? "version" : "versions"}</p>
           <p className="mt-2 flex flex-wrap items-center gap-2">
-            {project.versions[0] && <StatusChip version={project.versions[0]} prefix={`v${project.versions[0].number}`} />}
-            {project.revisionsUsed > 0 && (
-              <span className={cn("inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold", project.revisionsUsed > INCLUDED_REVISIONS ? "border-amber-400/40 bg-amber-400/10 text-amber-300" : "border-border text-ink-dim")}>
-                Revisions {project.revisionsUsed} of {INCLUDED_REVISIONS}
-                {project.revisionsUsed > INCLUDED_REVISIONS ? ` · ${project.revisionsUsed - INCLUDED_REVISIONS} extra` : ""}
+            {project.versions[0] && <StatusChip version={project.versions[0]} prefix={versionLabel(project.versions[0])} />}
+            {revisionsUsed > 0 && (
+              <span className={cn("inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-semibold", revisionsUsed > INCLUDED_REVISIONS ? "border-amber-400/40 bg-amber-400/10 text-amber-300" : "border-border text-ink-dim")}>
+                {currentStage === "master" ? "Master" : "Mix"} revisions {revisionsUsed} of {INCLUDED_REVISIONS}
+                {revisionsUsed > INCLUDED_REVISIONS ? ` · ${revisionsUsed - INCLUDED_REVISIONS} extra` : ""}
               </span>
             )}
             {openNotes > 0 && <span className="inline-block rounded-full border border-accent/40 bg-accent/15 px-2.5 py-0.5 text-[11px] font-semibold text-accent-soft">{openNotes} {openNotes === 1 ? "note" : "notes"} to do</span>}
           </p>
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px] text-ink-dim">
+            <label className="flex items-center gap-2">
+              <span className="font-semibold uppercase tracking-[0.1em]">Status</span>
+              <select
+                value={project.status}
+                onChange={(e) => void setStatus(e.target.value as Status)}
+                aria-label="Project status"
+                className="rounded-lg border border-border bg-surface-2/60 px-2.5 py-1.5 text-[13px] text-ink focus:border-accent/60 focus:outline-none"
+              >
+                {(Object.keys(STATUS_LABELS) as Status[]).map((status) => (
+                  <option key={status} value={status}>{STATUS_LABELS[status]}</option>
+                ))}
+              </select>
+            </label>
+            {project.approvals.mix && (
+              <span className="inline-flex items-center gap-1.5 text-emerald-300">
+                <Check className="h-3.5 w-3.5" /> Mix v{project.approvals.mix.version} approved by {project.approvals.mix.by} · {formatDate(project.approvals.mix.at)}
+              </span>
+            )}
+            {project.approvals.master && (
+              <span className="inline-flex items-center gap-1.5 text-emerald-300">
+                <Check className="h-3.5 w-3.5" /> Final master v{project.approvals.master.version} approved by {project.approvals.master.by} · {formatDate(project.approvals.master.at)}
+              </span>
+            )}
+          </div>
         </div>
         <button type="button" onClick={() => remove(`/api/admin/projects/${project.id}`, `Delete "${project.artist} – ${project.title}" and ALL its versions? The client link stops working. This can't be undone.`, () => onChange(null))} className="text-ink-faint transition-colors hover:text-red-400" aria-label="Delete project">
           <Trash2 className="h-4 w-4" />
@@ -395,6 +482,12 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
           <ExternalLink className="h-4 w-4" /> Open
         </a>
       </div>
+      {project.shareActive && (
+        <p className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-ink-dim">
+          Friends listen link is on (the artist made it).
+          <button type="button" onClick={() => void revokeShare()} className="text-ink underline underline-offset-2 hover:text-red-300">Turn it off</button>
+        </p>
+      )}
 
       <div className="mt-5">
         <UploadForm project={project} onUnauthorized={onUnauthorized} onUploaded={(version) => onChange({ ...project, versions: [version, ...project.versions] })} />
@@ -408,12 +501,12 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
             <li key={v.id} className="rounded-xl border border-border p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="font-semibold">v{v.number}</span>
+                  <span className="font-semibold">{versionLabel(v)}</span>
                   {index === 0 && <span className="rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-accent-soft">Latest</span>}
                   <span className="text-[12px] text-ink-faint">{formatDate(v.createdAt)} · {formatSize(v.size)}</span>
                   <StatusChip version={v} />
                 </div>
-                <button type="button" onClick={() => remove(`/api/admin/versions/${v.id}`, `Delete v${v.number}? Its file is removed for good.`, () => onChange({ ...project, versions: project.versions.filter((x) => x.id !== v.id) }))} className="text-ink-faint transition-colors hover:text-red-400" aria-label={`Delete version ${v.number}`}>
+                <button type="button" onClick={() => remove(`/api/admin/versions/${v.id}`, `Delete ${versionLabel(v)}? Its file is removed for good.`, () => onChange({ ...project, versions: project.versions.filter((x) => x.id !== v.id) }))} className="text-ink-faint transition-colors hover:text-red-400" aria-label={`Delete ${versionLabel(v)}`}>
                   <Trash2 className="h-4 w-4" />
                 </button>
               </div>
@@ -429,7 +522,7 @@ function ProjectCard({ project, onChange, onUnauthorized }: { project: Project; 
                   peaks={v.peaks}
                   size={v.size}
                   labels={PLAYER_LABELS}
-                  markers={v.notes.filter((n) => n.time !== null).map((n) => n.time as number)}
+                  markers={noteMarkers(v.notes)}
                 />
               </div>
               <VersionNotes notes={v.notes} onJump={(seconds) => players.current.get(v.id)?.seek(seconds, true)} onTick={(note, resolved) => void tick(v, note, resolved)} />

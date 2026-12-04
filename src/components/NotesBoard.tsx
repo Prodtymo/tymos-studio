@@ -1,7 +1,8 @@
 import { useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Check, Loader2, Lock, Send, Trash2 } from "lucide-react";
 import type { Lang } from "../lib/i18n";
-import { formatClock, type ReviewNote, type ReviewVersion } from "../lib/review-types";
+import { formatClock, type ReviewNote, type ReviewVersion, type Stage } from "../lib/review-types";
+import { colorMap } from "../lib/note-colors";
 import { Modal, modalGhostButton, modalPrimaryButton } from "./Modal";
 
 type Strings = {
@@ -20,7 +21,8 @@ type Strings = {
   sending: string;
   jump: (time: string) => string;
   remove: string;
-  policy: (used: number, included: number) => string;
+  policy: (used: number, included: number, stage: Stage) => string;
+  closed: (stage: Stage) => string;
   confirmTitle: (n: number, included: number) => string;
   confirmBody: string;
   confirmYes: string;
@@ -52,8 +54,9 @@ const strings: Record<Lang, Strings> = {
     sending: "Odosielam…",
     jump: (t) => `Skočiť na ${t}`,
     remove: "Zmazať poznámku",
-    policy: (used, included) =>
-      `Kliknutím na „Odoslať spätnú väzbu“ použiješ jednu zo ${included} zahrnutých revízií (${included} pri mixe, ${included} pri masteringu). Použité pri mixe: ${used} z ${included}.`,
+    policy: (used, included, stage) =>
+      `Kliknutím na „Odoslať spätnú väzbu“ použiješ jednu zo ${included} zahrnutých revízií (${included} pri mixe, ${included} pri masteringu). Použité pri ${stage === "master" ? "masteringu" : "mixe"}: ${used} z ${included}.`,
+    closed: (stage) => `${stage === "master" ? "Master" : "Mix"} je schválený, takže poznámky sú uzavreté.`,
     confirmTitle: (n, included) => `Odoslať revíziu ${n} z ${included}?`,
     confirmBody: "Tymo dostane všetky neodoslané poznámky naraz a táto revízia sa započíta. Potom už poznámky nepôjde upraviť.",
     confirmYes: "Odoslať",
@@ -84,8 +87,9 @@ const strings: Record<Lang, Strings> = {
     sending: "Sending…",
     jump: (t) => `Jump to ${t}`,
     remove: "Delete note",
-    policy: (used, included) =>
-      `Clicking “Send feedback” uses one of your ${included} included revisions (${included} for mixing, ${included} for mastering). Mixing revisions used: ${used} of ${included}.`,
+    policy: (used, included, stage) =>
+      `Clicking “Send feedback” uses one of your ${included} included revisions (${included} for mixing, ${included} for mastering). ${stage === "master" ? "Mastering" : "Mixing"} revisions used: ${used} of ${included}.`,
+    closed: (stage) => `This ${stage === "master" ? "master" : "mix"} is approved, so notes are closed.`,
     confirmTitle: (n, included) => `Send revision ${n} of ${included}?`,
     confirmBody: "Tymo gets all your unsent notes at once and this counts as a revision. Notes can't be edited after sending.",
     confirmYes: "Send",
@@ -110,7 +114,8 @@ const byPosition = (a: ReviewNote, b: ReviewNote) => (a.time ?? -1) - (b.time ??
 type Props = {
   slug: string;
   version: ReviewVersion;
-  revisions: { used: number; included: number };
+  revisions: { stage: Stage; used: number; included: number };
+  closed: boolean;
   playhead: number;
   lang: Lang;
   onJump: (seconds: number) => void;
@@ -128,7 +133,7 @@ async function post(url: string, body: unknown): Promise<{ ok: boolean; error?: 
   }
 }
 
-export function NotesBoard({ slug, version, revisions, playhead, lang, onJump, onChanged }: Props) {
+export function NotesBoard({ slug, version, revisions, closed, playhead, lang, onJump, onChanged }: Props) {
   const t = strings[lang];
   const base = `/api/review/${encodeURIComponent(slug)}`;
   const [mode, setMode] = useState<"time" | "overall">("time");
@@ -146,6 +151,7 @@ export function NotesBoard({ slug, version, revisions, playhead, lang, onJump, o
     return [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([round, list]) => ({ round, list: list.sort(byPosition) }));
   }, [version.notes]);
 
+  const colors = useMemo(() => colorMap(version.notes), [version.notes]);
   const chipTime = lockedAt ?? playhead;
   const extra = revisions.used >= revisions.included;
 
@@ -207,7 +213,8 @@ export function NotesBoard({ slug, version, revisions, playhead, lang, onJump, o
           type="button"
           onClick={() => onJump(n.time as number)}
           aria-label={t.jump(formatClock(n.time))}
-          className="mt-0.5 shrink-0 rounded-full bg-accent/15 px-2.5 py-0.5 text-[12px] font-semibold tabular-nums text-accent-soft transition-colors hover:bg-accent/25"
+          style={{ color: colors.get(n.id), backgroundColor: `${colors.get(n.id)}26` }}
+          className="mt-0.5 shrink-0 rounded-full px-2.5 py-0.5 text-[12px] font-semibold tabular-nums transition-[filter] hover:brightness-125"
         >
           {formatClock(n.time)}
         </button>
@@ -230,6 +237,9 @@ export function NotesBoard({ slug, version, revisions, playhead, lang, onJump, o
     <div>
       <h3 className="text-[12px] font-semibold uppercase tracking-[0.14em] text-accent-soft">{t.title}</h3>
 
+      {closed && <p className="mt-4 text-[14px] leading-relaxed text-ink-dim">{t.closed(revisions.stage)}</p>}
+
+      {!closed && (
       <form onSubmit={addNote} className="mt-4">
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t.title}>
           <button
@@ -278,6 +288,7 @@ export function NotesBoard({ slug, version, revisions, playhead, lang, onJump, o
           {busy === "add" ? t.adding : t.add}
         </button>
       </form>
+      )}
 
       {error && <p role="alert" className="mt-3 text-[13px] text-red-300">{error}</p>}
 
@@ -286,7 +297,7 @@ export function NotesBoard({ slug, version, revisions, playhead, lang, onJump, o
         {drafts.length > 0 && (
           <div>
             <h4 className="text-[12px] font-semibold uppercase tracking-[0.12em] text-ink-dim">{t.drafts} · {drafts.length}</h4>
-            <ul className="mt-2.5 space-y-2">{drafts.map((n) => noteRow(n, true))}</ul>
+            <ul className="mt-2.5 space-y-2">{drafts.map((n) => noteRow(n, !closed))}</ul>
           </div>
         )}
         {sentRounds.map((group) => (
@@ -299,6 +310,8 @@ export function NotesBoard({ slug, version, revisions, playhead, lang, onJump, o
         ))}
       </div>
 
+      {!closed && (
+      <>
       <button
         type="button"
         disabled={drafts.length === 0 || busy !== null}
@@ -309,7 +322,9 @@ export function NotesBoard({ slug, version, revisions, playhead, lang, onJump, o
         {busy === "send" ? t.sending : t.send}
       </button>
       {done && <p role="status" className="mt-3 text-[14px] text-emerald-300">{t.sentOk}</p>}
-      <p className="mt-4 text-[12px] leading-relaxed text-ink-faint">{t.policy(Math.min(revisions.used, revisions.included), revisions.included)}</p>
+      <p className="mt-4 text-[12px] leading-relaxed text-ink-faint">{t.policy(Math.min(revisions.used, revisions.included), revisions.included, revisions.stage)}</p>
+      </>
+      )}
 
       {dialog === "confirm" && (
         <Modal title={t.confirmTitle(revisions.used + 1, revisions.included)} onClose={() => setDialog(null)}>
