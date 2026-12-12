@@ -98,6 +98,9 @@ Button names in the dashboard move around from time to time, so go by the idea i
   (updates all their projects), copy their artist page link, reset that link, or delete an artist with no projects.
 - **Artist page.** Each artist has a secret link `/artist/...` that lists all their projects with a status chip
   (Mixing / Mastering / Finished) and an Open button to each review page. It shows nothing else. Reset the link if it leaks.
+- **Link preview.** When a review link is pasted into iMessage, WhatsApp etc., the preview card shows the song name as the
+  title and a purple picture of that song's waveform (from the newest version). Chat apps keep old previews for a while,
+  so a link they've already seen may show the old card for a bit.
 - **Note colours.** Each timed note has its own colour on the waveform dot and its time chip. Hover a dot to read the note.
 
 ## Database updates
