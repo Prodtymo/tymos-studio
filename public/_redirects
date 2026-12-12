@@ -1,4 +1,3 @@
 # Every client review link is /review/<unguessable-slug>. There is no file per link,
-# (/review/* is served by functions/review/[slug].ts, which adds the song name + waveform to link previews.)
-/listen/* /listen/ 200
+# (/review/* and /listen/* are served by functions/review and functions/listen, which add the song name + waveform to link previews.)
 /artist/* /artist/ 200

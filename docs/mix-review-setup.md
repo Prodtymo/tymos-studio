@@ -90,16 +90,21 @@ Button names in the dashboard move around from time to time, so go by the idea i
 - **Admin list (slice 4).** Projects show as tiles, three per row: name, status and an **Open** button.
   The filter pills (All / Mixing / Mastering / Finished) narrow the list. Open shows the whole project
   (`/admin?project=<id>`, which is also what the Telegram links use); **All projects** or the browser Back button returns.
+- **Notes to do.** A project with notes you haven't ticked gets a red glowing "N to do" badge. **Feedback first** (on by default,
+  remembered) puts those projects at the top of the list.
 - **Editing anything.** In a project press **Edit details** to change the artist, song name or status. Each version has
   a pencil to change its note or switch it between Mix and Master (numbering is redone automatically).
   This is how you fix a wrong artist name: pick the right artist and the project moves over.
 - **Artists.** The **Artists** button lists everyone. New projects pick from this list, or "+ New artist…".
   A name typed in twice (any capitals or spaces) still counts as the same artist. Here you can rename an artist
   (updates all their projects), copy their artist page link, reset that link, or delete an artist with no projects.
+- **New on the artist page.** A song whose newest mix or master hasn't been played yet gets a glowing purple "New mix" /
+  "New master" badge and moves to the top. Once the artist plays it (about 7 seconds), the badge goes. The page only gets a
+  yes/no for this, never any play times.
 - **Artist page.** Each artist has a secret link `/artist/...` that lists all their projects with a status chip
   (Mixing / Mastering / Finished) and an Open button to each review page. It shows nothing else. Reset the link if it leaks.
 - **Link preview.** When a review link is pasted into iMessage, WhatsApp etc., the preview card shows the song name as the
-  title and a purple picture of that song's waveform (from the newest version). Chat apps keep old previews for a while,
+  title and a purple picture of that song's waveform (from the newest version). The friends' listen link does the same. Chat apps keep old previews for a while,
   so a link they've already seen may show the old card for a bit.
 - **Note colours.** Each timed note has its own colour on the waveform dot and its time chip. Hover a dot to read the note.
 

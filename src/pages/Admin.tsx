@@ -822,13 +822,16 @@ const readSelected = () => new URLSearchParams(window.location.search).get("proj
 type StatusFilter = "all" | Status;
 
 // One tile per project: name, status, and a way in. Everything else lives in the project view.
+const openNoteCount = (project: Project) => project.versions.reduce((sum, v) => sum + v.notes.filter((n) => !n.resolvedAt).length, 0);
+const FEEDBACK_FIRST_KEY = "tymo_admin_feedback_first";
+
 function ProjectTile({ project, onOpen }: { project: Project; onOpen: () => void }) {
-  const openNotes = project.versions.reduce((sum, v) => sum + v.notes.filter((n) => !n.resolvedAt).length, 0);
+  const openNotes = openNoteCount(project);
   return (
-    <li className="flex flex-col rounded-2xl border border-border bg-surface/60 p-5">
+    <li className={cn("flex flex-col rounded-2xl border bg-surface/60 p-5", openNotes > 0 ? "border-red-500/40" : "border-border")}>
       <div className="flex items-start justify-between gap-3">
         <ProjectStatusChip status={project.status} lang="en" />
-        {openNotes > 0 && <span className="rounded-full border border-accent/40 bg-accent/15 px-2 py-0.5 text-[11px] font-semibold text-accent-soft" title="Notes you haven't ticked yet">{openNotes} to do</span>}
+        {openNotes > 0 && <span className="rounded-full border border-red-400/70 bg-red-500/25 px-2.5 py-0.5 text-[11px] font-bold text-red-100 shadow-[0_0_14px_rgba(239,68,68,0.65)]" title="Notes you haven't ticked yet">{openNotes} to do</span>}
       </div>
       <h3 className="mt-4 text-lg font-semibold leading-snug [overflow-wrap:anywhere]">{project.title}</h3>
       <p className="mt-1 text-[13px] text-ink-dim [overflow-wrap:anywhere]">{project.artist}</p>
@@ -847,6 +850,22 @@ export function Admin() {
   const [loadError, setLoadError] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(readSelected);
   const [filter, setFilter] = useState<StatusFilter>("all");
+  const [feedbackFirst, setFeedbackFirst] = useState(() => {
+    try {
+      return localStorage.getItem(FEEDBACK_FIRST_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const toggleFeedbackFirst = () => {
+    const next = !feedbackFirst;
+    setFeedbackFirst(next);
+    try {
+      localStorage.setItem(FEEDBACK_FIRST_KEY, next ? "1" : "0");
+    } catch {
+      // remembering the choice is a nicety only
+    }
+  };
   const [dialog, setDialog] = useState<"new" | "artists" | null>(null);
 
   // The address is the navigation: /admin is the list, /admin?project=<id> is one project (Telegram links use it).
@@ -891,7 +910,9 @@ export function Admin() {
 
   const unauthorized = () => setState("out");
   const selected = selectedId ? projects.find((p) => p.id === selectedId) : undefined;
-  const visible = projects.filter((p) => filter === "all" || p.status === filter);
+  const matching = projects.filter((p) => filter === "all" || p.status === filter);
+  // Stable sort: projects with notes still to do come first (most notes first); the rest keep their order.
+  const visible = feedbackFirst ? [...matching].sort((a, b) => Number(openNoteCount(b) > 0) - Number(openNoteCount(a) > 0) || openNoteCount(b) - openNoteCount(a)) : matching;
   const countFor = (status: StatusFilter) => (status === "all" ? projects.length : projects.filter((p) => p.status === status).length);
 
   return (
@@ -953,7 +974,15 @@ export function Admin() {
                       </button>
                     ))}
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      aria-pressed={feedbackFirst}
+                      onClick={toggleFeedbackFirst}
+                      className={cn(ghostButton, feedbackFirst && "border-red-400/60 text-red-200")}
+                    >
+                      Feedback first
+                    </button>
                     <button type="button" onClick={() => setDialog("artists")} className={ghostButton}><Users className="h-4 w-4" /> Artists</button>
                     <button type="button" onClick={() => setDialog("new")} className={primaryButton}><Plus className="h-4 w-4" /> New project</button>
                   </div>

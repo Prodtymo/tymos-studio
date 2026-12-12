@@ -4,14 +4,15 @@ import { ArrowRight, Loader2 } from "lucide-react";
 import { useT, type Lang } from "../lib/i18n";
 import { PageHeader } from "../components/PageHeader";
 import { ProjectStatusChip } from "../components/ReviewActions";
+import { cn } from "../lib/utils";
 import { versionLabel, type Stage, type Status } from "../lib/review-types";
 
 // An artist's own page (secret link): all their songs with a status chip and a way in.
 
-type PortalProject = { title: string; status: Status; url: string; latest: { stage: Stage; stageNumber: number; createdAt: string } | null };
+type PortalProject = { title: string; status: Status; url: string; latest: { stage: Stage; stageNumber: number; createdAt: string } | null; isNew: boolean };
 type Portal = { artist: { name: string }; projects: PortalProject[] };
 
-const content: Record<Lang, { kicker: string; inProgress: string; finished: string; empty: string; open: string; updated: string; noVersion: string; notFoundTitle: string; notFoundBody: string; error: string }> = {
+const content: Record<Lang, { kicker: string; inProgress: string; finished: string; empty: string; open: string; updated: string; noVersion: string; newMix: string; newMaster: string; notFoundTitle: string; notFoundBody: string; error: string }> = {
   sk: {
     kicker: "Tvoje projekty",
     inProgress: "Rozpracované",
@@ -20,6 +21,8 @@ const content: Record<Lang, { kicker: string; inProgress: string; finished: stri
     open: "Otvoriť",
     updated: "Aktualizované",
     noVersion: "Zatiaľ bez verzie",
+    newMix: "Nový mix",
+    newMaster: "Nový master",
     notFoundTitle: "Odkaz sa nenašiel",
     notFoundBody: "Skontroluj, či si skopíroval celý odkaz, alebo sa ozvi Tymovi.",
     error: "Nepodarilo sa načítať. Skús obnoviť stránku.",
@@ -32,6 +35,8 @@ const content: Record<Lang, { kicker: string; inProgress: string; finished: stri
     open: "Open",
     updated: "Updated",
     noVersion: "No version yet",
+    newMix: "New mix",
+    newMaster: "New master",
     notFoundTitle: "Link not found",
     notFoundBody: "Check that you copied the whole link, or get in touch with Tymo.",
     error: "Couldn't load this page. Try refreshing.",
@@ -67,8 +72,15 @@ export function ArtistPortal() {
   const date = (iso: string) => new Date(iso).toLocaleDateString(lang === "sk" ? "sk-SK" : "en-GB", { day: "numeric", month: "short", year: "numeric" });
 
   const card = (p: PortalProject) => (
-    <li key={p.url} className="flex flex-col rounded-2xl border border-border bg-surface/60 p-5 sm:p-6">
-      <ProjectStatusChip status={p.status} lang={lang} />
+    <li key={p.url} className={cn("flex flex-col rounded-2xl border bg-surface/60 p-5 sm:p-6", p.isNew ? "border-accent/50 shadow-[0_0_28px_-4px_var(--color-accent-glow)]" : "border-border")}>
+      <div className="flex flex-wrap items-center gap-2">
+        <ProjectStatusChip status={p.status} lang={lang} />
+        {p.isNew && (
+          <span className="rounded-full border border-accent/70 bg-accent/25 px-2.5 py-0.5 text-[11px] font-bold text-accent-soft shadow-[0_0_14px_var(--color-accent-glow)]">
+            {p.latest?.stage === "master" ? c.newMaster : c.newMix}
+          </span>
+        )}
+      </div>
       <h3 className="mt-4 text-xl font-semibold leading-snug">{p.title}</h3>
       <p className="mt-1.5 text-[13px] text-ink-dim">
         {p.latest ? `${versionLabel(p.latest)} · ${c.updated} ${date(p.latest.createdAt)}` : c.noVersion}
@@ -82,7 +94,8 @@ export function ArtistPortal() {
     </li>
   );
 
-  const open = data?.projects.filter((p) => p.status !== "finished") ?? [];
+  // Songs with a new version you haven't listened to yet come first.
+  const open = (data?.projects.filter((p) => p.status !== "finished") ?? []).sort((a, b) => Number(b.isNew) - Number(a.isNew));
   const done = data?.projects.filter((p) => p.status === "finished") ?? [];
 
   return (
